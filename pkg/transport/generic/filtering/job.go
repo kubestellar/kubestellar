@@ -39,10 +39,15 @@ func cleanJob(object *unstructured.Unstructured) {
 			changed = true
 		}
 	}
-	_, foundSelector, _ := unstructured.NestedFieldNoCopy(objectU, "spec", "selector")
-	if foundSelector {
-		unstructured.RemoveNestedField(objectU, "spec", "selector")
-		changed = true
+	// Preserve spec.selector when manualSelector is true because Kubernetes
+	// requires a user-provided selector in that mode rather than generating one.
+	manualSelector, _, _ := unstructured.NestedBool(objectU, "spec", "manualSelector")
+	if !manualSelector {
+		_, foundSelector, _ := unstructured.NestedFieldNoCopy(objectU, "spec", "selector")
+		if foundSelector {
+			unstructured.RemoveNestedField(objectU, "spec", "selector")
+			changed = true
+		}
 	}
 	if _, found, _ := unstructured.NestedFieldNoCopy(objectU, "spec", "suspend"); found {
 		unstructured.RemoveNestedField(objectU, "spec", "suspend")
