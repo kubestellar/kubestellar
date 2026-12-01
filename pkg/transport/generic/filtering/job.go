@@ -39,8 +39,19 @@ func cleanJob(object *unstructured.Unstructured) {
 			changed = true
 		}
 	}
-	_, foundSelector, _ := unstructured.NestedFieldNoCopy(objectU, "spec", "selector")
-	if foundSelector {
+	if manualSelector, _, _ := unstructured.NestedBool(objectU, "spec", "manualSelector"); manualSelector {
+		// The selector was supplied by the user and is required; strip only generated keys.
+		if matchLabels, found, _ := unstructured.NestedMap(objectU, "spec", "selector", "matchLabels"); found && cleanJobLabels(matchLabels) {
+			_ = unstructured.SetNestedMap(objectU, matchLabels, "spec", "selector", "matchLabels")
+			changed = true
+		}
+		if exprs, found, _ := unstructured.NestedSlice(objectU, "spec", "selector", "matchExpressions"); found {
+			if kept, removed := cleanJobSelectorExpressions(exprs); removed {
+				_ = unstructured.SetNestedSlice(objectU, kept, "spec", "selector", "matchExpressions")
+				changed = true
+			}
+		}
+	} else if _, foundSelector, _ := unstructured.NestedFieldNoCopy(objectU, "spec", "selector"); foundSelector {
 		unstructured.RemoveNestedField(objectU, "spec", "selector")
 		changed = true
 	}
@@ -84,4 +95,19 @@ func cleanJobLabels(labels map[string]any) bool {
 		}
 	}
 	return changed
+}
+
+// cleanJobSelectorExpressions drops the generated controller-uid requirements, whose
+// pod template labels are stripped too, so the selector keeps matching the template.
+func cleanJobSelectorExpressions(exprs []any) ([]any, bool) {
+	kept := make([]any, 0, len(exprs))
+	for _, expr := range exprs {
+		if exprMap, ok := expr.(map[string]any); ok {
+			if key, _ := exprMap["key"].(string); badJobKey(key) {
+				continue
+			}
+		}
+		kept = append(kept, expr)
+	}
+	return kept, len(kept) != len(exprs)
 }
