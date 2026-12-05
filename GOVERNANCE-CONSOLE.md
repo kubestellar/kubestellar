@@ -124,7 +124,7 @@ maintainers, or a majority vote of the KubeStellar Steering Committee.
 
 ## Contributor Ladder
 
-KubeStellar Console follows the [KubeStellar Contributor Ladder](https://github.com/kubestellar/community/blob/main/CONTRIBUTOR_LADDER.md)
+KubeStellar Console follows the [KubeStellar Contributor Ladder](https://github.com/kubestellar/docs/blob/main/docs/content/contributing/contributor_ladder.md)
 with the following project-specific roles:
 
 * **Contributor**: Anyone who has submitted a pull request, filed an issue, or
