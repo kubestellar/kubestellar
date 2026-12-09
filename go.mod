@@ -1,6 +1,6 @@
 module github.com/kubestellar/kubestellar
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/dop251/goja v0.0.0-20240220182346-e401ed450204
