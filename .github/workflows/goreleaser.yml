@@ -38,6 +38,12 @@ jobs:
       - name: Install syft binary executable
         uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
 
+      - name: Import GPG key for signing
+        run: |
+          echo "${{ secrets.GPG_PRIVATE_KEY }}" | gpg --batch --import > /dev/null 2>&1
+          FP=$(gpg --batch --list-secret-keys --keyid-format LONG | grep "^sec" | head -1 | awk '{print $2}' | cut -d'/' -f2)
+          echo "GPG_FINGERPRINT=$FP" >> $GITHUB_ENV
+
       - name: Run GoReleaser on tag
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
@@ -48,6 +54,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           USER: ${{ github.actor }}
           EMAIL: ${{ github.actor}}@users.noreply.github.com
+          GPG_FINGERPRINT: ${{ env.GPG_FINGERPRINT }}
 
       - name: Set up Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
