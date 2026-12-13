@@ -32,6 +32,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
@@ -94,13 +95,13 @@ func NewTransportController(ctx context.Context,
 	propCfgMapPreInformer corev1informers.ConfigMapInformer,
 	transportClientset kubernetes.Interface,
 	transportDynamicClient dynamic.Interface,
-	maxSizeWrapped int, maxNumWrapped int, wdsName string) (*genericTransportController, error) {
+	maxSizeWrapped int, maxNumWrapped int, wdsName string, resyncPeriod time.Duration) (*genericTransportController, error) {
 	emptyWrappedObject := transportInstance.WrapObjects(make([]transport.Wrapee, 0), nil) // empty wrapped object to get GVR from it.
 	wrappedObjectGVR, err := getGvrFromWrappedObject(transportClientset, emptyWrappedObject)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get wrapped object GVR - %w", err)
 	}
-	return NewTransportControllerForWrappedObjectGVR(ctx, wdsClientMetrics, itsClientMetrics, inventoryPreInformer, bindingClient, bindingInformer, customTransformInformer, transportInstance, wdsClientset, wdsDynamicClient, itsNSClient, propCfgMapPreInformer, transportDynamicClient, maxSizeWrapped, maxNumWrapped, wdsName, wrappedObjectGVR), nil
+	return NewTransportControllerForWrappedObjectGVR(ctx, wdsClientMetrics, itsClientMetrics, inventoryPreInformer, bindingClient, bindingInformer, customTransformInformer, transportInstance, wdsClientset, wdsDynamicClient, itsNSClient, propCfgMapPreInformer, transportDynamicClient, maxSizeWrapped, maxNumWrapped, wdsName, wrappedObjectGVR, resyncPeriod), nil
 }
 
 // NewTransportControllerForWrappedObjectGVR returns a new transport controller.
@@ -119,7 +120,7 @@ func NewTransportControllerForWrappedObjectGVR(ctx context.Context,
 	transportDynamicClient dynamic.Interface,
 	maxSizeWrapped int,
 	maxNumWrapped int,
-	wdsName string, wrappedObjectGVR schema.GroupVersionResource) *genericTransportController {
+	wdsName string, wrappedObjectGVR schema.GroupVersionResource, resyncPeriod time.Duration) *genericTransportController {
 	measuredBindingClient := ksmetrics.NewWrappedClusterScopedClient[*v1alpha1.Binding, *v1alpha1.BindingList](wdsClientMetrics, util.GetBindingGVR(), bindingClient)
 	measuredWDSDynamicClient := ksmetrics.NewWrappedDynamicClient(wdsClientMetrics, wdsDynamicClient)
 	measuredITSDynamicClient := ksmetrics.NewWrappedDynamicClient(itsClientMetrics, transportDynamicClient)
@@ -182,6 +183,8 @@ func NewTransportControllerForWrappedObjectGVR(ctx context.Context,
 		MaxSizeWrapped:               maxSizeWrapped,
 		MaxNumWrapped:                maxNumWrapped,
 		wdsName:                      wdsName,
+		resyncPeriod:                 resyncPeriod,
+		forceKeys:                    make(map[string]struct{}),
 		bindingSensitiveDestinations: make(map[string]sets.Set[v1alpha1.Destination]),
 		destinationProperties:        make(map[v1alpha1.Destination]clusterProperties),
 		customTransformCollection: newCustomTransformCollection(measuredCustomTransformClient,
@@ -351,6 +354,10 @@ type genericTransportController struct {
 	MaxNumWrapped    int
 	wdsName          string
 
+	resyncPeriod time.Duration
+	forceMu      sync.Mutex
+	forceKeys    map[string]struct{}
+
 	customTransformCollection customTransformCollection
 
 	propsMutex sync.Mutex
@@ -422,6 +429,10 @@ func (c *genericTransportController) Run(ctx context.Context, workersCount int) 
 		return fmt.Errorf("failed to wait for caches to sync")
 	}
 
+	if c.resyncPeriod > 0 {
+		go c.periodicResync(ctx)
+	}
+
 	c.logger.Info("starting workers", "count", workersCount)
 	// Launch workers to process Binding
 	for i := 1; i <= workersCount; i++ {
@@ -434,6 +445,48 @@ func (c *genericTransportController) Run(ctx context.Context, workersCount int) 
 	c.logger.Info("shutting down workers")
 
 	return nil
+}
+
+func (c *genericTransportController) markForceSync(name string) {
+	c.forceMu.Lock()
+	defer c.forceMu.Unlock()
+	c.forceKeys[name] = struct{}{}
+}
+
+func (c *genericTransportController) consumeForceSync(name string) bool {
+	c.forceMu.Lock()
+	defer c.forceMu.Unlock()
+	if _, ok := c.forceKeys[name]; !ok {
+		return false
+	}
+	delete(c.forceKeys, name)
+	return true
+}
+
+// periodicResync forces re-propagation of every Binding on a ticker.
+// Edge-side drift (e.g. a CronJob controller launching Jobs from a locally
+// edited template) is invisible to the hub, so periodic forced sync bounds
+// how long a stale edge object can survive.
+func (c *genericTransportController) periodicResync(ctx context.Context) {
+	ticker := time.NewTicker(c.resyncPeriod)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			bindings, err := c.bindingLister.List(labels.Everything())
+			if err != nil {
+				c.logger.Error(err, "Failed to list bindings for periodic resync")
+				continue
+			}
+			for _, binding := range bindings {
+				name := binding.Name
+				c.markForceSync(name)
+				c.workqueue.Add(name)
+			}
+		}
+	}
 }
 
 func (c *genericTransportController) ensurePropertyNamespace(ctx context.Context) {
@@ -539,7 +592,7 @@ func (c *genericTransportController) process(ctx context.Context, obj interface{
 		}
 
 		// Sync the Binding, passing it the Binding object name to be synced.
-		if err := c.syncBinding(ctx, objectName); err != nil {
+		if err := c.syncBinding(ctx, objectName, c.consumeForceSync(objectName)); err != nil {
 			return err, true
 		}
 		return nil, false
@@ -594,7 +647,7 @@ func (c *genericTransportController) syncCustomTransform(ctx context.Context, na
 // syncBinding compares the actual state with the desired, and attempts to converge actual state to the desired state.
 // returning an error from this function will result in a requeue of the given object key.
 // therefore, if object shouldn't be requeued, don't return error.
-func (c *genericTransportController) syncBinding(ctx context.Context, objectName string) error {
+func (c *genericTransportController) syncBinding(ctx context.Context, objectName string, force bool) error {
 	// Get the Binding object with this name from WDS
 	binding, err := c.bindingLister.Get(objectName)
 
@@ -616,7 +669,7 @@ func (c *genericTransportController) syncBinding(ctx context.Context, objectName
 		return c.deleteWrappedObjectsAndFinalizer(ctx, binding)
 	}
 	// otherwise, object was not deleted and no error occurered while reading the object.
-	return c.updateWrappedObjectsAndFinalizer(ctx, binding)
+	return c.updateWrappedObjectsAndFinalizer(ctx, binding, force)
 }
 
 // isObjectBeingDeleted is a helper function to check if object is being deleted.
@@ -674,7 +727,7 @@ func (c *genericTransportController) addFinalizerToBinding(ctx context.Context, 
 	})
 }
 
-func (c *genericTransportController) updateWrappedObjectsAndFinalizer(ctx context.Context, binding *v1alpha1.Binding) error {
+func (c *genericTransportController) updateWrappedObjectsAndFinalizer(ctx context.Context, binding *v1alpha1.Binding, force bool) error {
 	if err := c.addFinalizerToBinding(ctx, binding); err != nil {
 		return fmt.Errorf("failed to add finalizer to Binding object '%s' - %w", binding.GetName(), err)
 	}
@@ -706,7 +759,7 @@ func (c *genericTransportController) updateWrappedObjectsAndFinalizer(ctx contex
 	c.customTransformCollection.setBindingGroupResources(binding.Name, groupResources)
 	// converge actual state to the desired state
 	if len(bindingErrors) == 0 {
-		if err := c.propagateWrappedObjectToClusters(ctx, destToDesiredWrappedObjects, kindToResource, currentWrappedObjectList, binding.Spec.Destinations); err != nil {
+		if err := c.propagateWrappedObjectToClusters(ctx, destToDesiredWrappedObjects, kindToResource, currentWrappedObjectList, binding.Spec.Destinations, force); err != nil {
 			return fmt.Errorf("failed to propagate wrapped object(s) for binding '%s' to all required WECs - %w", binding.GetName(), err)
 		}
 	} else {
@@ -1058,7 +1111,7 @@ func (c *genericTransportController) customizeForDestination(object *unstructure
 func (c *genericTransportController) propagateWrappedObjectToClusters(ctx context.Context,
 	destToDesiredWrappedObjects func(v1alpha1.Destination) ([]transportTask, bool),
 	kindToResource func(schema.GroupKind) (string, bool),
-	currentWrappedObjectList *unstructured.UnstructuredList, destinations []v1alpha1.Destination) error {
+	currentWrappedObjectList *unstructured.UnstructuredList, destinations []v1alpha1.Destination, force bool) error {
 	// if the desired wrapped object is nil, that means we should not propagate this object.
 	// this may happen when the workload section is empty.
 	// this is not an error state but a valid scenario.
@@ -1088,9 +1141,12 @@ func (c *genericTransportController) propagateWrappedObjectToClusters(ctx contex
 				// It does not take into account the effects of absence of, or changes in, CustomTransform objects.
 				generationMatch := actualGeneration == desiredGeneration
 				glossEqual := abstract.PrimitiveMapEqual(task.Gloss, gloss)
-				if generationMatch && glossEqual {
+				if generationMatch && glossEqual && !force {
 					logger.V(5).Info("No need to change wrapped object", "id", wrappedID)
 					continue
+				}
+				if force && generationMatch && glossEqual {
+					logger.V(5).Info("Forced re-propagation of wrapped object", "id", wrappedID)
 				}
 				if glossEqual {
 					logger.V(5).Info("Need to change wrapped object because of Binding generation mismatch", "id", wrappedID, "desiredGeneration", desiredGeneration, "actualGeneration", actualGeneration)
