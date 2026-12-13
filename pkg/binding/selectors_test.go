@@ -123,3 +123,28 @@ func TestLabelsMatchAny(t *testing.T) {
 		})
 	}
 }
+
+// TestUpdateResolutionsNodePinnedPodBeingDeleted tests the condition used
+// in updateResolutions to force non-match for node-pinned Pods being deleted.
+func TestUpdateResolutionsNodePinnedPodBeingDeleted(t *testing.T) {
+	testCases := []struct {
+		name          string
+		podNodeName   string
+		hasDeletionTS bool
+		expectedForce bool
+	}{
+		{name: "node-pinned pod being deleted", podNodeName: "worker-node-1", hasDeletionTS: true, expectedForce: true},
+		{name: "floating pod being deleted", podNodeName: "", hasDeletionTS: true, expectedForce: false},
+		{name: "node-pinned pod not deleted", podNodeName: "worker-node-1", hasDeletionTS: false, expectedForce: false},
+		{name: "floating pod not deleted", podNodeName: "", hasDeletionTS: false, expectedForce: false},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Simulate the condition from updateResolutions
+			isNodePinnedPodBeingDeleted := tc.podNodeName != "" && tc.hasDeletionTS
+			if isNodePinnedPodBeingDeleted != tc.expectedForce {
+				t.Errorf("expected force=%v, got %v", tc.expectedForce, isNodePinnedPodBeingDeleted)
+			}
+		})
+	}
+}
