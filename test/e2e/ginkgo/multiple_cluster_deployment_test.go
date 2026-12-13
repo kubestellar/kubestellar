@@ -494,6 +494,7 @@ var _ = ginkgo.Describe("end to end testing", func() {
 			)
 			util.ValidateNumDeployments(ctx, "wec1", wec1, ns, 1)
 			util.ValidateNumDeployments(ctx, "wec2", wec2, ns, 0)
+			util.WaitForDepolymentAvailability(ctx, wec1, ns, "nginx-singleton")
 			util.ValidateSingletonStatus(ctx, wds, ns, "nginx-singleton")
 			patch := []byte(`{"spec":{"clusterSelectors":[{"matchLabels":{"name":"CelestialNexus"}}]}}`)
 			_, err := ksWds.ControlV1alpha1().BindingPolicies().Patch(
@@ -518,6 +519,7 @@ var _ = ginkgo.Describe("end to end testing", func() {
 			)
 			util.ValidateNumDeployments(ctx, "wec1", wec1, ns, 1)
 			util.ValidateNumDeployments(ctx, "wec2", wec2, ns, 1)
+			util.WaitForDepolymentAvailability(ctx, wec1, ns, "nginx")
 			util.ValidateSingletonStatus(ctx, wds, ns, "nginx")
 			patch := []byte(`{"spec":{"clusterSelectors":[{"matchLabels":{"name":"CelestialNexus"}}]}}`)
 			_, err := ksWds.ControlV1alpha1().BindingPolicies().Patch(
