@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -40,6 +41,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	k8sschema "k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8sinformers "k8s.io/client-go/informers"
@@ -436,5 +438,76 @@ func TestGenericController(t *testing.T) {
 		t.Fatalf("Never got right call to WrapObjects")
 	} else {
 		logger.Info("Success", "objects", len(objs), "numExpected", len(transport.expect))
+	}
+}
+
+func TestWrapBatchWrapperNamingOnRecreate(t *testing.T) {
+	// Create a minimal wrapee object
+	wrapeeObj := &unstructured.Unstructured{}
+	wrapeeObj.SetAPIVersion("apps/v1")
+	wrapeeObj.SetKind("StatefulSet")
+	wrapeeObj.SetName("test-sts")
+	wrapeeObj.SetNamespace("default")
+	wrapeeObj.SetUID(types.UID("object-uid-original"))
+	wrapees := []transport.Wrapee{{Object: wrapeeObj, CreateOnly: false}}
+
+	// Create a binding with a different UID
+	binding := &ksapi.Binding{}
+	binding.SetName("test-binding")
+	binding.SetUID(types.UID("binding-uid-12345"))
+
+	kindToResource := func(gk k8sschema.GroupKind) (string, bool) {
+		if gk.Group == "apps" && gk.Kind == "StatefulSet" {
+			return "statefulsets", true
+		}
+		return "", false
+	}
+
+	// Create controller with MaxNumWrapped=1 (single-object wrapping path)
+	ctrl := &genericTransportController{
+		transport: &testTransport{},
+		wdsName:   "test-wds",
+	}
+	ctrl.MaxNumWrapped = 1
+
+	// First call: original object UID
+	wrapper1, err := ctrl.wrapBatch(wrapees, "object-uid-original", kindToResource, binding, 0)
+	if err != nil {
+		t.Fatalf("wrapBatch first call failed: %v", err)
+	}
+	name1 := wrapper1.GetName()
+
+	// Verify name uses object UID, not binding UID
+	if strings.Contains(name1, "binding-uid-12345") {
+		t.Errorf("Wrapper name %q should NOT contain binding UID", name1)
+	}
+	if !strings.Contains(name1, "object-uid-original") {
+		t.Errorf("Wrapper name %q should contain object UID", name1)
+	}
+
+	// Simulate delete+recreate: same binding, new object UID
+	wrapeeObj2 := &unstructured.Unstructured{}
+	wrapeeObj2.SetAPIVersion("apps/v1")
+	wrapeeObj2.SetKind("StatefulSet")
+	wrapeeObj2.SetName("test-sts")
+	wrapeeObj2.SetNamespace("default")
+	wrapeeObj2.SetUID(types.UID("object-uid-recreated"))
+	wrapees2 := []transport.Wrapee{{Object: wrapeeObj2, CreateOnly: false}}
+
+	wrapper2, err := ctrl.wrapBatch(wrapees2, "object-uid-recreated", kindToResource, binding, 0)
+	if err != nil {
+		t.Fatalf("wrapBatch second call failed: %v", err)
+	}
+	name2 := wrapper2.GetName()
+
+	// Verify name changed on recreate (true recreation, not in-place update)
+	if name1 == name2 {
+		t.Errorf("Wrapper name should change when object is recreated with new UID: both=%q", name1)
+	}
+	if !strings.Contains(name2, "object-uid-recreated") {
+		t.Errorf("Recreated wrapper name %q should contain new object UID", name2)
+	}
+	if strings.Contains(name2, "binding-uid-12345") {
+		t.Errorf("Recreated wrapper name %q should NOT contain binding UID", name2)
 	}
 }

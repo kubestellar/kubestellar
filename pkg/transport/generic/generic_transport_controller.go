@@ -879,7 +879,7 @@ func (c *genericTransportController) wrapBatch(batchToPropagate []transport.Wrap
 	var wrapperName string
 	if c.MaxNumWrapped == 1 {
 		// Make the name a function of the content, to get stability.
-		wrapperName = fmt.Sprintf("%s-%s-%s", binding.UID, c.wdsName, uidToPropagate)
+		wrapperName = fmt.Sprintf("%s-%s-%s", uidToPropagate, c.wdsName, uidToPropagate)
 	} else {
 		// wrapped object name is (Binding.GetName()-WdsName-numShard).
 		// pay attention - we cannot use the Binding object name, cause we might have duplicate names coming from different WDS spaces.
