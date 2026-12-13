@@ -279,11 +279,11 @@ func (tt *testTransport) WrapObjects(wrapees []transport.Wrapee, kindToResource 
 	tt.extra = []any{}
 	for _, wrapee := range wrapees {
 		obj := wrapee.Object
-		// TODO: test wrapee.CreateOnly
 		key := util.RefToRuntimeObj(obj)
 		delete(tt.missed, key.String())
 		if expectedJMTW, found := tt.expect[key]; found {
 			if wrapee.CreateOnly != expectedJMTW.createOnly {
+				tt.wrong[key.String()] = fmt.Sprintf("createOnly mismatch")
 				tt.t.Errorf("Expected createOnly=%v, got %v obj=%v", expectedJMTW.createOnly, wrapee.CreateOnly, key)
 			}
 			objM := obj.UnstructuredContent()
