@@ -161,6 +161,25 @@ Our [Getting Started](docs/content/direct/get-started.md) guide shows a user how
 To set up and test a development system, please refer to the _test/e2e/README.md_ file in the GitHub repository.
 After running any of those e2e (end to end) tests you will be left with a running system that can be exercised further.
 
+
+## Testing Policy
+
+All new functionality and core logic changes must include automated tests.
+
+### Go Backend
+- Unit tests (`*_test.go`) must accompany every new function, method, or logic change in `pkg/` and `cmd/`.
+- Tests should be run locally with `make test` (which runs `go test ./api/... ./cmd/... ./pkg/...`).
+- Coverage is checked in CI; a PR will not merge unless all existing and new tests pass.
+
+### Console (Playwright)
+- End-to-end UI tests written with Playwright must cover new user-facing features in the console.
+- Tests live in `test/e2e/` and are executed via `make test-e2e` (or `npm run test:e2e`).
+- CI validates Playwright tests on every pull request; failures block merge.
+
+### General
+- No contribution that modifies core business logic may be merged without corresponding test coverage.
+- See `test/e2e/README.md` for Playwright test conventions and setup.
+
 ### Testing changes to the helm chart
 
 If you are interested in modifying the Helm chart itself, look at the User Guide page on the [Core Helm chart](docs/content/direct/core-chart.md) for more information on its many options before you begin, notably on how to specify using a local version of the script.
