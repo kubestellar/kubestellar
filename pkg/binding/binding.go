@@ -24,6 +24,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/klog/v2"
+	"time"
 
 	"github.com/kubestellar/kubestellar/api/control/v1alpha1"
 	"github.com/kubestellar/kubestellar/pkg/util"
@@ -32,6 +33,8 @@ import (
 // syncBinding syncs a binding object with what is resolved by the bindingpolicy resolver.
 func (c *Controller) syncBinding(ctx context.Context, bindingName string) error {
 	logger := klog.FromContext(ctx)
+	start := time.Now()
+	defer func() { c.bindingResolutionLatency.Observe(time.Since(start).Seconds()) }()
 
 	if !c.bindingPolicyResolver.ResolutionExists(bindingName) {
 		// if a resolution is not associated to the binding's name
@@ -154,13 +157,13 @@ func (c *Controller) updateOrCreateBinding(ctx context.Context, bdg *v1alpha1.Bi
 			if err != nil {
 				return fmt.Errorf("failed to create binding (name=%s): %w", bdg.Name, err)
 			}
-
+			c.bindingsTotal.WithLabelValues("create").Inc()
 			logger.V(2).Info("created binding", "name", bdg.GetName(), "resourceVersion", bdgEcho.ResourceVersion)
 			return nil
-		} else {
-			return fmt.Errorf("failed to update binding: %w", err)
 		}
+		return fmt.Errorf("failed to update binding: %w", err)
 	}
+	c.bindingsTotal.WithLabelValues("update").Inc()
 
 	logger.V(2).Info("updated binding", "name", bdg.GetName(), "resourceVersion", bdgEcho.ResourceVersion)
 	return nil
