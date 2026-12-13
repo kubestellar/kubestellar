@@ -22,6 +22,7 @@ import (
 	"github.com/go-logr/logr"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"github.com/kubestellar/kubestellar/api/control/v1alpha1"
 )
 
 func TestIsExcludedGroupResource(t *testing.T) {
@@ -121,5 +122,51 @@ func TestLabelsMatchAny(t *testing.T) {
 				t.Errorf("expected %v, got %v", tc.expected, actual)
 			}
 		})
+	}
+}
+
+func TestExcludedDownsyncSelections(t *testing.T) {
+	apireg := "apiregistration.k8s.io"
+	core := ""
+	nilGroupPolicies := []struct {
+		name string
+		pol  *v1alpha1.BindingPolicy
+	}{
+		{
+			name: "excluded group",
+			pol: func() *v1alpha1.BindingPolicy {
+				return &v1alpha1.BindingPolicy{Spec: v1alpha1.BindingPolicySpec{Downsync: []v1alpha1.DownsyncPolicyClause{
+					{DownsyncObjectTest: v1alpha1.DownsyncObjectTest{APIGroup: &apireg, Resources: []string{"apiservices"}}},
+				}}}
+			}(),
+		},
+	}
+	_ = core
+	for _, tc := range nilGroupPolicies {
+		got := excludedDownsyncSelections(tc.pol)
+		if len(got) == 0 {
+			t.Errorf("%s: expected excluded selections, got none", tc.name)
+		}
+	}
+	// non-excluded selection
+	p := &v1alpha1.BindingPolicy{Spec: v1alpha1.BindingPolicySpec{Downsync: []v1alpha1.DownsyncPolicyClause{
+		{DownsyncObjectTest: v1alpha1.DownsyncObjectTest{APIGroup: &core, Resources: []string{"configmaps"}}},
+	}}}
+	if got := excludedDownsyncSelections(p); len(got) != 0 {
+		t.Errorf("configmaps: expected none, got %v", got)
+	}
+	// excluded core resource
+	p2 := &v1alpha1.BindingPolicy{Spec: v1alpha1.BindingPolicySpec{Downsync: []v1alpha1.DownsyncPolicyClause{
+		{DownsyncObjectTest: v1alpha1.DownsyncObjectTest{APIGroup: &core, Resources: []string{"endpoints"}}},
+	}}}
+	if got := excludedDownsyncSelections(p2); len(got) == 0 {
+		t.Error("endpoints: expected excluded selection")
+	}
+	// nil apiGroup matches everything -> no excluded reporting
+	p3 := &v1alpha1.BindingPolicy{Spec: v1alpha1.BindingPolicySpec{Downsync: []v1alpha1.DownsyncPolicyClause{
+		{DownsyncObjectTest: v1alpha1.DownsyncObjectTest{Resources: []string{"endpoints"}}},
+	}}}
+	if got := excludedDownsyncSelections(p3); len(got) != 0 {
+		t.Errorf("nil apiGroup: expected none, got %v", got)
 	}
 }

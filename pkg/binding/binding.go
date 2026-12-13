@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/klog/v2"
@@ -106,10 +107,20 @@ func (c *Controller) syncBinding(ctx context.Context, bindingName string) error 
 			policyErrors = append(policyErrors, fmt.Sprintf("Singleton reported status return is requested but some objects have the wrong number of associated WECs, for example: %s", string(badSRBytes)))
 		}
 	}
+	conditions := binding.Status.Conditions
+	if excluded := excludedDownsyncSelections(policy); len(excluded) > 0 {
+		logger.Info("BindingPolicy downsync selects excluded objects that will not be downsynced", "name", bindingPolicyIdentifier, "excluded", excluded)
+		conditions, _ = v1alpha1.SetCondition(conditions, v1alpha1.BindingPolicyCondition{
+			Type:    v1alpha1.TypeBindingPolicyConditionExcludedObjects,
+			Status:  corev1.ConditionTrue,
+			Reason:  v1alpha1.ReasonExcludedObjects,
+			Message: fmt.Sprintf("Downsync selections excluded from delivery: %v", excluded),
+		})
+	}
 	policyWithStatus := policy.DeepCopy()
 	policyWithStatus.Status = v1alpha1.BindingPolicyStatus{
 		ObservedGeneration: policy.Generation,
-		Conditions:         binding.Status.Conditions,
+		Conditions:         conditions,
 		Errors:             append(policyErrors, binding.Status.Errors...),
 	}
 	policyEcho, updateErr := c.bindingPolicyClient.UpdateStatus(ctx, policyWithStatus, metav1.UpdateOptions{FieldManager: ControllerName})

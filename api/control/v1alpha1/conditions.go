@@ -28,6 +28,8 @@ const (
 	TypeSynced ConditionType = "Synced"
 	// TypeStatusCollectorsAvailable indicates whether all required statuscollectors of the bindingpolicy are available.
 	TypeStatusCollectorsAvailable ConditionType = "StatusCollectorsAvailable"
+	// TypeBindingPolicyConditionExcludedObjects means BindingPolicy selections include objects that are excluded from downsync.
+	TypeBindingPolicyConditionExcludedObjects ConditionType = "BindingPolicyExcludedObjects"
 )
 
 type ConditionReason string
@@ -43,6 +45,7 @@ const (
 	ReasonReconcileSuccess ConditionReason = "ReconcileSuccess"
 	ReasonReconcileError   ConditionReason = "ReconcileError"
 	ReasonReconcilePaused  ConditionReason = "ReconcilePaused"
+	ReasonExcludedObjects  ConditionReason = "ObjectsExcluded"
 )
 
 // BindingPolicyCondition describes the state of a bindingpolicy at a certain point.
