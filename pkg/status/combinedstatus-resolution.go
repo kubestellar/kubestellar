@@ -356,23 +356,25 @@ func (c *combinedStatusResolution) compareCombinedStatus(status *v1alpha1.Combin
 // combinedstatus resolution.
 //
 // The function returns true if any statuscollector
-// data is updated. If any evaluation fails, the error is recorded and logged.
+// data is updated. If any evaluation fails, the errors are returned to the caller.
 // if workStatusContent is nil, the function removes the workstatus data if it
 // exists.
-// Errors are logged during evaluation, but are not surfaced in CombinedStatus output.
+// Errors are returned to the caller, which is responsible for logging them.
+// They are not surfaced in CombinedStatus output.
 func (c *combinedStatusResolution) evaluateWorkStatus(ctx context.Context, celEvaluator *celEvaluator,
 	workloadObjectID util.ObjectIdentifier, bindingName string,
-	workStatusWECName string, content map[string]interface{}) bool {
+	workStatusWECName string, content map[string]interface{}) (bool, error) {
 	c.Lock()
 	defer c.Unlock()
 	logger := klog.FromContext(ctx)
 
 	if !c.CollectionDestinations.Has(workStatusWECName) {
 		logger.V(5).Info("WEC is not status-collected", "objectID", workloadObjectID, "bindingName", bindingName, "wecName", workStatusWECName)
-		return false // workstatus is not relevant to this combinedstatus resolution
+		return false, nil // workstatus is not relevant to this combinedstatus resolution
 	}
 
 	updated := false
+	var evalErrs []error
 	for _, scData := range c.StatusCollectorNameToData {
 		if scData == nil {
 			continue
@@ -386,14 +388,7 @@ func (c *combinedStatusResolution) evaluateWorkStatus(ctx context.Context, celEv
 		wsData := scData.WECToData[workStatusWECName]
 		if wsData != nil && len(wsData.evalErrors) > 0 {
 			for _, errIC := range wsData.evalErrors {
-				logger.Error(
-					errors.New(errIC.Error),
-					"Error evaluating workstatus",
-					"bindingName", bindingName,
-					"workloadObjectID", workloadObjectID,
-					"wecName", workStatusWECName,
-					"column", errIC.ColumnName,
-				)
+				evalErrs = append(evalErrs, fmt.Errorf("%s: %s", errIC.ColumnName, errIC.Error))
 			}
 		}
 
@@ -411,7 +406,7 @@ func (c *combinedStatusResolution) evaluateWorkStatus(ctx context.Context, celEv
 			vlog.Info("Evaluated collectors", "updated", updated, "objectID", workloadObjectID, "bindingName", bindingName, "wecName", workStatusWECName, "contentLen", len(content), "summary", summary)
 		}
 	}
-	return updated
+	return updated, errors.Join(evalErrs...)
 }
 
 // queryingContentRequirements determines which objects are required for
@@ -1006,9 +1001,9 @@ func calculateCombinedFieldAggregation(combinedFieldNamedAgg v1alpha1.NamedAggre
 
 // getCombinedFieldSubject returns the subject of the combinedField evaluation.
 // If the subject does not conform to the expected type, the function logs an
-// error and returns nil. TODO: handle errors
-// The given `row` map has domain = name of a NamedAggregator,
-// domain = evaluated value (before aggregation, of course) for a given WEC.
+// error and returns nil together with a non-empty error string. Callers must
+// propagate that error string (calculateCombinedFieldAggregation does, via
+// BindingPolicyStatus.Errors).
 func getCombinedFieldSubject(combinedFieldNamedAgg v1alpha1.NamedAggregator, row map[string]ref.Val) (*float64, string) {
 	// NamedAggregator pairs a name with a way to aggregate over some objects.
 	//
@@ -1066,11 +1061,16 @@ func getCombinedFieldSubject(combinedFieldNamedAgg v1alpha1.NamedAggregator, row
 	case string:
 		f, err := strconv.ParseFloat(v, 64)
 		if err != nil {
-			return nil, "failed to parse combinedField subject as a float: " + err.Error()
+			errMessage := "failed to parse combinedField subject as a float"
+			klog.ErrorS(err, errMessage, "subjectValue", v, "aggregatorName", combinedFieldNamedAgg.Name)
+			return nil, errMessage + ": " + err.Error()
 		}
 		return &f, ""
 	default:
-		return nil, fmt.Sprintf("combinedField subject has unexpected type %T", evalValue)
+		err := fmt.Errorf("unexpected type %T", evalValue)
+		errMessage := "combinedField subject has unexpected type"
+		klog.ErrorS(err, errMessage, "type", fmt.Sprintf("%T", evalValue), "aggregatorName", combinedFieldNamedAgg.Name)
+		return nil, fmt.Sprintf("%s %T", errMessage, evalValue)
 	}
 }
 
