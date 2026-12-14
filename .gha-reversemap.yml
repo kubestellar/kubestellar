@@ -3,6 +3,11 @@ actions/checkout:
   sha-url: https://github.com/actions/checkout/commit/11bd71901bbe5b1630ceea73d27597364c9af683
   tag: v4.2.2
   tag-url: https://github.com/actions/checkout/tree/v4.2.2
+actions/github-script:
+  sha: f28e40c7f34bde8b3046d885e986cb6290c5673b
+  sha-url: https://github.com/actions/github-script/commit/f28e40c7f34bde8b3046d885e986cb6290c5673b
+  tag: v7
+  tag-url: https://github.com/actions/github-script/tree/v7
 actions/add-to-project:
   sha: 244f685bbc3b7adfa8466e08b698b5577571133e
   sha-url: https://github.com/actions/add-to-project/commit/244f685bbc3b7adfa8466e08b698b5577571133e
