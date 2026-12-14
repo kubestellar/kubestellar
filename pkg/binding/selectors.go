@@ -18,12 +18,14 @@ package binding
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/klog/v2"
 
 	"github.com/kubestellar/kubestellar/api/control/v1alpha1"
@@ -52,6 +54,12 @@ func (c *Controller) updateResolutions(ctx context.Context, objIdentifier util.O
 
 	objMR := obj.(mrObject)
 	objBeingDeleted := isBeingDeleted(obj)
+
+	if objBeingDeleted {
+		if err := c.removeVACProtectionFinalizer(ctx, objIdentifier, objMR); err != nil {
+			return err
+		}
+	}
 
 	for _, bindingPolicy := range bindingPolicies {
 		if !c.bindingPolicyResolver.ResolutionExists(bindingPolicy.GetName()) {
@@ -111,6 +119,62 @@ func (c *Controller) updateResolutions(ctx context.Context, objIdentifier util.O
 		}
 	}
 
+	return nil
+}
+
+// vacProtectionFinalizer is added by the WDS apiserver to every
+// VolumeAttributesClass. Upstream Kubernetes runs a
+// volumeattributesclass-protection controller in kube-controller-manager
+// that removes it once the object is deleted, but the KubeFlex control
+// plane manager has no such controller, so without help from here a
+// deleted VolumeAttributesClass would remain stuck in Terminating forever
+// (see issue #4077).
+const vacProtectionFinalizer = "kubernetes.io/vac-protection"
+
+// removeVACProtectionFinalizer strips vacProtectionFinalizer from a
+// terminating VolumeAttributesClass (storage.k8s.io, any version). It is a
+// no-op for any other kind, for objects that are not terminating, and for
+// objects that do not carry the finalizer. Only this one finalizer is
+// removed, and only from this kind.
+func (c *Controller) removeVACProtectionFinalizer(ctx context.Context, objIdentifier util.ObjectIdentifier, obj mrObject) error {
+	if objIdentifier.GVK.Group != "storage.k8s.io" || objIdentifier.GVK.Kind != "VolumeAttributesClass" {
+		return nil
+	}
+	if obj.GetDeletionTimestamp() == nil {
+		return nil
+	}
+	finalizers := obj.GetFinalizers()
+	if !slices.Contains(finalizers, vacProtectionFinalizer) {
+		return nil
+	}
+
+	remaining := make([]string, 0, len(finalizers)-1)
+	for _, finalizer := range finalizers {
+		if finalizer != vacProtectionFinalizer {
+			remaining = append(remaining, finalizer)
+		}
+	}
+	patchBytes, err := json.Marshal(map[string]any{
+		"metadata": map[string]any{"finalizers": remaining},
+	})
+	if err != nil {
+		return fmt.Errorf("failed to marshal finalizer patch for %s: %w", objIdentifier, err)
+	}
+
+	resource := c.dynamicClient.Resource(objIdentifier.GVR())
+	if ns := objIdentifier.ObjectName.Namespace; ns != "" {
+		_, err = resource.Namespace(ns).Patch(ctx, objIdentifier.ObjectName.Name, types.MergePatchType, patchBytes, metav1.PatchOptions{})
+	} else {
+		_, err = resource.Patch(ctx, objIdentifier.ObjectName.Name, types.MergePatchType, patchBytes, metav1.PatchOptions{})
+	}
+	if err != nil {
+		if errors.IsNotFound(err) {
+			return nil // object was deleted after getting into this function; not an error.
+		}
+		return fmt.Errorf("failed to remove %s finalizer from %s: %w", vacProtectionFinalizer, objIdentifier, err)
+	}
+	klog.FromContext(ctx).V(3).Info("Removed vac-protection finalizer from terminating VolumeAttributesClass",
+		"object", objIdentifier)
 	return nil
 }
 
