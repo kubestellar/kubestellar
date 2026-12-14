@@ -605,12 +605,12 @@ pre-commit
 prereqs
 programmatically
 prometheus
-pyspelling
 provisioner
 proxying
 ps
 pwd
 px
+pyspelling
 queryable
 quickstart
 rb
