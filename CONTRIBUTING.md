@@ -157,8 +157,6 @@ If you have any questions about contributing, don't hesitate to reach out to us 
 
 ## Testing Locally
 
-New functionality must ship with tests in the automated suite (unit tests for logic, e2e coverage for user-visible behavior); bug fixes should add a regression test that fails without the fix. Pull requests without test coverage for changed behavior may be asked to add some before merge.
-
 Our [Getting Started](docs/content/direct/get-started.md) guide shows a user how to install a simple "kick the tires" instance of KubeStellar using a helm chart and kind.
 
 To set up and test a development system, please refer to the _test/e2e/README.md_ file in the GitHub repository.
