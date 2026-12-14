@@ -745,6 +745,9 @@ func (c *genericTransportController) getWrapeesFromWDS(ctx context.Context, bind
 		if err != nil {
 			return nil, nil, groupResources, fmt.Errorf("failed to get required cluster-scoped object '%s' with gvr %s from WDS - %w", clause.Name, gvr, err)
 		}
+		if clause.UID != "" && clause.UID != string(object.GetUID()) {
+			return nil, nil, groupResources, fmt.Errorf("UID mismatch for cluster-scoped object '%s' with gvr %s from WDS: Binding pins UID %q but live object has UID %q (object was deleted and recreated?)", clause.Name, gvr, clause.UID, object.GetUID())
+		}
 		appendObj(clause.GroupVersionResource, object, clause.CreateOnly)
 	}
 	// add namespace-scoped objects to the 'objectsToPropagate' slice
@@ -754,6 +757,10 @@ func (c *genericTransportController) getWrapeesFromWDS(ctx context.Context, bind
 		if err != nil {
 			return nil, nil, groupResources, fmt.Errorf("failed to get required namespace-scoped object '%s' in namespace '%s' with gvr '%s' from WDS - %w", clause.Name,
 				clause.Namespace, gvr, err)
+		}
+		if clause.UID != "" && clause.UID != string(object.GetUID()) {
+			return nil, nil, groupResources, fmt.Errorf("UID mismatch for namespace-scoped object '%s' in namespace '%s' with gvr '%s' from WDS: Binding pins UID %q but live object has UID %q (object was deleted and recreated?)", clause.Name,
+				clause.Namespace, gvr, clause.UID, object.GetUID())
 		}
 		appendObj(clause.GroupVersionResource, object, clause.CreateOnly)
 	}

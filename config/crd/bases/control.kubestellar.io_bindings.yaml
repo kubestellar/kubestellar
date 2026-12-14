@@ -100,6 +100,13 @@ spec:
                           items:
                             type: string
                           type: array
+                        uid:
+                          description: |-
+                            `uid` is the UID of the exact object instance to downsync. Pinning the UID
+                            makes a delete-and-recreate of the object (same name, new UID) distinguishable
+                            from the object this clause was generated for. Empty means unpinned, as in
+                            Bindings created before UID pinning.
+                          type: string
                         version:
                           type: string
                         wantMultiWECReportedState:
@@ -217,6 +224,13 @@ spec:
                           items:
                             type: string
                           type: array
+                        uid:
+                          description: |-
+                            `uid` is the UID of the exact object instance to downsync. Pinning the UID
+                            makes a delete-and-recreate of the object (same name, new UID) distinguishable
+                            from the object this clause was generated for. Empty means unpinned, as in
+                            Bindings created before UID pinning.
+                          type: string
                         version:
                           type: string
                         wantMultiWECReportedState:
