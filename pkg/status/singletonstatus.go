@@ -18,6 +18,7 @@ package status
 
 import (
 	"context"
+	"strconv"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/util/sets"
@@ -26,6 +27,20 @@ import (
 
 	"github.com/kubestellar/kubestellar/pkg/util"
 )
+
+// singletonConflict describes why singleton reported-state cannot be applied
+// for an object, or "" when it can. Reported at error level by callers so a
+// conflict between BindingPolicies is visible instead of silently clearing
+// status (issue #1791).
+func singletonConflict(numWS int, qualifiedWECs sets.Set[string]) string {
+	if qualifiedWECs.Len() != 1 {
+		return "singleton reported state requested but " + strconv.Itoa(qualifiedWECs.Len()) + " WECs qualify"
+	}
+	if numWS > 1 {
+		return strconv.Itoa(numWS) + " WorkStatuses report for the singleton object"
+	}
+	return ""
+}
 
 func (c *Controller) updateWorkStatusToObject(ctx context.Context, workStatusON cache.ObjectName) error {
 	logger := klog.FromContext(ctx)
@@ -92,6 +107,13 @@ func (c *Controller) syncWorkloadObject(ctx context.Context, wObjID util.ObjectI
 		return c.handleMultiWEC(ctx, wObjID, qualifiedWECsMulti)
 	}
 
+	if isSingletonRequested {
+		if conflict := singletonConflict(0, qualifiedWECsSingleton); conflict != "" {
+			logger.Error(nil, "Singleton reported-state conflict",
+				"conflict", conflict, "object", wObjID, "qualifiedWECs", util.K8sSet4Log(qualifiedWECsSingleton))
+		}
+	}
+
 	logger.V(4).Info("neither singleton nor multi-WEC reported state return applies", "object", wObjID)
 	// handles status clearing for both singleton and multi-WEC when status == nil
 	if err := c.updateObjectStatus(ctx, wObjID, nil, c.listers, false); err != nil {
@@ -113,14 +135,13 @@ func (c *Controller) handleSingleton(ctx context.Context, wObjID util.ObjectIden
 		break
 	}
 
+	var wsNames []string
 	c.workStatusToObject.ReadInverse().ContGet(wObjID, func(wsONSet sets.Set[cache.ObjectName]) {
 		for it := range wsONSet {
 			if it.Namespace == qualifiedWECName {
 				wsON = it
 				numWS++
-				if numWS > 1 {
-					break
-				}
+				wsNames = append(wsNames, it.String())
 			}
 		}
 	})
@@ -129,8 +150,13 @@ func (c *Controller) handleSingleton(ctx context.Context, wObjID util.ObjectIden
 		if err := c.updateObjectStatus(ctx, wObjID, nil, c.listers, false); err != nil {
 			return err
 		}
-		logger.V(4).Info("Cleaned singleton status for workload object",
-			"object", wObjID, "numWS", numWS)
+		if conflict := singletonConflict(numWS, qualifiedWEC); conflict != "" {
+			logger.Error(nil, "Singleton reported-state conflict",
+				"conflict", conflict, "object", wObjID, "qualifiedWEC", qualifiedWECName, "workStatuses", wsNames)
+		} else {
+			logger.V(4).Info("Cleaned singleton status for workload object",
+				"object", wObjID, "numWS", numWS)
+		}
 		return nil
 	}
 	wsObj, err := c.workStatusLister.ByNamespace(wsON.Namespace).Get(wsON.Name)

@@ -149,13 +149,23 @@ func (c *Controller) startInformersForNewAPIResources(ctx context.Context, toSta
 		logger.V(2).Info("New API added. Starting informer for:", "group", toStart.groupVersion.Group,
 			"version", toStart.groupVersion, "kind", toStart.resource.Kind, "resource", toStart.resource.Name)
 
+		// The informer's List/Watch run under a context derived from the
+		// controller ctx and cancelled when this informer's stopper closes,
+		// so cancellation propagates (issue #3922) instead of context.TODO().
+		stopper := make(chan struct{})
+		informerCtx, cancelInformer := context.WithCancel(ctx)
+		go func() {
+			<-stopper
+			cancelInformer()
+		}()
+
 		informer := cache.NewSharedIndexInformer(
 			&cache.ListWatch{
 				ListFunc: func(options metav1.ListOptions) (runtime.Object, error) {
-					return c.dynamicClient.Resource(gvr).List(context.TODO(), options)
+					return c.dynamicClient.Resource(gvr).List(informerCtx, options)
 				},
 				WatchFunc: func(options metav1.ListOptions) (watch.Interface, error) {
-					return c.dynamicClient.Resource(gvr).Watch(context.TODO(), options)
+					return c.dynamicClient.Resource(gvr).Watch(informerCtx, options)
 				},
 			},
 			nil,
@@ -193,7 +203,6 @@ func (c *Controller) startInformersForNewAPIResources(ctx context.Context, toSta
 		c.listers.Set(gvr, cache.NewGenericLister(informer.GetIndexer(), gvr.GroupResource()))
 
 		// add the stopper since it necessarily does not exist
-		stopper := make(chan struct{})
 		logger.V(3).Info("Setting stopper", "gvr", gvr)
 		c.stoppers.Set(gvr, stopper)
 
