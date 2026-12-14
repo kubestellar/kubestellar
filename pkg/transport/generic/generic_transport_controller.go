@@ -18,6 +18,8 @@ package transport
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"go/token"
 	"slices"
@@ -36,6 +38,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/apimachinery/pkg/util/sets"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/wait"
 	cacheddiscovery "k8s.io/client-go/discovery/cached/memory"
 	"k8s.io/client-go/dynamic"
@@ -70,6 +73,9 @@ const (
 	originOwnerReferenceLabel       = "transport.kubestellar.io/originOwnerReferenceBindingKey"
 	originWdsLabel                  = "transport.kubestellar.io/originWdsName"
 	originOwnerGenerationAnnotation = "transport.kubestellar.io/originOwnerReferenceBindingGeneration"
+	// originOwnerNameAnnotation holds the full Binding name, which may exceed
+	// the 63-character limit for label values (see labelValueForBinding).
+	originOwnerNameAnnotation = "transport.kubestellar.io/originOwnerReferenceBindingName"
 
 	customTransformDomainIndexName = "custom-transform-domain"
 )
@@ -392,7 +398,16 @@ func (c *genericTransportController) handleCustomTransform(obj any, event string
 // https://github.com/kubernetes/community/blob/8cafef897a22026d42f5e5bb3f104febe7e29830/contributors/devel/controllers.md
 func (c *genericTransportController) handleWrappedObject(obj interface{}, event string) {
 	wrappedObject := obj.(metav1.Object)
-	ownerBindingKey, found := wrappedObject.GetLabels()[originOwnerReferenceLabel] // safe if GetLabels() returns nil
+	// Prefer the annotation holding the full Binding name: the label value
+	// may be a hash-truncated form (see labelValueForBinding) that is not a
+	// Binding name. Wrapped objects created before the annotation existed
+	// fall back to the label, which for names within the label limit is the
+	// Binding name unchanged. Indexing a nil map is safe in Go, so this
+	// works even if GetAnnotations()/GetLabels() return nil.
+	ownerBindingKey, found := wrappedObject.GetAnnotations()[originOwnerNameAnnotation]
+	if !found || ownerBindingKey == "" {
+		ownerBindingKey, found = wrappedObject.GetLabels()[originOwnerReferenceLabel]
+	}
 	if !found {
 		c.logger.V(2).Info("failed to extract binding key from wrapped object", "wrappedObjectRef", cache.MetaObjectToName(wrappedObject), "resourceVersion", wrappedObject.GetResourceVersion(), "event", event)
 		return
@@ -626,7 +641,7 @@ func isObjectBeingDeleted(object metav1.Object) bool {
 
 func (c *genericTransportController) deleteWrappedObjectsAndFinalizer(ctx context.Context, binding *v1alpha1.Binding) error {
 	currentWrappedObjectList, err := c.transportClient.Resource(c.wrappedObjectGVR).List(ctx, metav1.ListOptions{
-		LabelSelector: fmt.Sprintf("%s=%s,%s=%s", originOwnerReferenceLabel, binding.GetName(), originWdsLabel, c.wdsName),
+		LabelSelector: fmt.Sprintf("%s=%s,%s=%s", originOwnerReferenceLabel, labelValueForBinding(binding.GetName()), originWdsLabel, labelValueForBinding(c.wdsName)),
 	})
 	if err != nil {
 		return fmt.Errorf("failed to get current wrapped objects that are owned by Binding '%s' - %w", binding.GetName(), err)
@@ -680,7 +695,7 @@ func (c *genericTransportController) updateWrappedObjectsAndFinalizer(ctx contex
 	}
 	// get current state
 	currentWrappedObjectList, err := c.transportClient.Resource(c.wrappedObjectGVR).List(ctx, metav1.ListOptions{
-		LabelSelector: fmt.Sprintf("%s=%s,%s=%s", originOwnerReferenceLabel, binding.GetName(), originWdsLabel, c.wdsName),
+		LabelSelector: fmt.Sprintf("%s=%s,%s=%s", originOwnerReferenceLabel, labelValueForBinding(binding.GetName()), originWdsLabel, labelValueForBinding(c.wdsName)),
 	})
 	if err != nil {
 		return fmt.Errorf("failed to get current wrapped objects that are owned by Binding '%s' - %w", binding.GetName(), err)
@@ -888,8 +903,9 @@ func (c *genericTransportController) wrapBatch(batchToPropagate []transport.Wrap
 		wrapperName = fmt.Sprintf("%s-%s-%d", binding.GetName(), c.wdsName, numShard)
 	}
 	wrappedObject.SetName(wrapperName)
-	setLabel(wrappedObject, originOwnerReferenceLabel, binding.GetName())
-	setLabel(wrappedObject, originWdsLabel, c.wdsName)
+	setLabel(wrappedObject, originOwnerReferenceLabel, labelValueForBinding(binding.GetName()))
+	setLabel(wrappedObject, originWdsLabel, labelValueForBinding(c.wdsName))
+	setAnnotation(wrappedObject, originOwnerNameAnnotation, binding.GetName())
 	setAnnotation(wrappedObject, originOwnerGenerationAnnotation, binding.GetGeneration())
 	return wrappedObject, err
 }
@@ -1232,6 +1248,25 @@ func setAnnotation(object metav1.Object, key string, value any) {
 	annotations[key] = fmt.Sprint(value)
 
 	object.SetAnnotations(annotations)
+}
+
+// labelValueForBinding converts a name (of a Binding, or of a WDS) into a
+// valid label value. Names that are already valid label values are returned
+// unchanged, preserving compatibility with wrapped objects created before
+// this hashing existed. Longer (or otherwise invalid) names are truncated
+// to 54 characters and suffixed with "-" plus the first 8 hex characters of
+// the name's SHA-256, for a total of at most 63 characters; the hash keeps
+// distinct names that share a prefix distinct.
+func labelValueForBinding(name string) string {
+	if len(name) <= 63 && len(validation.IsValidLabelValue(name)) == 0 {
+		return name
+	}
+	prefix := name
+	if len(prefix) > 54 {
+		prefix = prefix[:54]
+	}
+	sum := sha256.Sum256([]byte(name))
+	return prefix + "-" + hex.EncodeToString(sum[:])[:8]
 }
 
 // setLabel sets metadata label on the given object.

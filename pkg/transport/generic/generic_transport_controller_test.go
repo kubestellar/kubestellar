@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -40,10 +41,12 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	k8sschema "k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/wait"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8sinformers "k8s.io/client-go/informers"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/util/workqueue"
 	"k8s.io/component-base/metrics/legacyregistry"
 	"k8s.io/klog/v2"
 	"k8s.io/klog/v2/ktesting"
@@ -436,5 +439,103 @@ func TestGenericController(t *testing.T) {
 		t.Fatalf("Never got right call to WrapObjects")
 	} else {
 		logger.Info("Success", "objects", len(objs), "numExpected", len(transport.expect))
+	}
+}
+
+// TestWrapBatchLongBindingNameLabelsValid checks that a Binding whose name
+// exceeds the 63-character label-value limit produces a wrapped object
+// whose labels are all valid label values (the fake clients used elsewhere
+// do not enforce this, so it is asserted explicitly), and that the full
+// Binding name is preserved in an annotation for reverse lookup.
+func TestWrapBatchLongBindingNameLabelsValid(t *testing.T) {
+	longBindingName := strings.Repeat("a", 64)
+	longWdsName := strings.Repeat("w", 70)
+	ctlr := &genericTransportController{
+		logger:        logr.Discard(),
+		transport:     &testTransport{t: t, ctx: context.Background()},
+		MaxNumWrapped: 10,
+		wdsName:       longWdsName,
+	}
+	binding := &ksapi.Binding{
+		ObjectMeta: metav1.ObjectMeta{Name: longBindingName, Generation: 3},
+	}
+	kindToResource := func(k8sschema.GroupKind) (string, bool) { return "", false }
+	wrappedObject, err := ctlr.wrapBatch(nil, "uid1", kindToResource, binding, 0)
+	if err != nil {
+		t.Fatalf("wrapBatch failed: %v", err)
+	}
+	for _, key := range []string{originOwnerReferenceLabel, originWdsLabel} {
+		value := wrappedObject.GetLabels()[key]
+		if errs := validation.IsValidLabelValue(value); len(errs) > 0 {
+			t.Errorf("label %q has invalid value %q (len %d): %v", key, value, len(value), errs)
+		}
+	}
+	if got := wrappedObject.GetAnnotations()["transport.kubestellar.io/originOwnerReferenceBindingName"]; got != longBindingName {
+		t.Errorf("full Binding name annotation = %q, want %q", got, longBindingName)
+	}
+}
+
+func TestLabelValueForBinding(t *testing.T) {
+	short := "my-binding"
+	if got := labelValueForBinding(short); got != short {
+		t.Errorf("labelValueForBinding(%q) = %q, want unchanged", short, got)
+	}
+	exactly63 := strings.Repeat("a", 63)
+	if got := labelValueForBinding(exactly63); got != exactly63 {
+		t.Errorf("labelValueForBinding(63-char name) = %q, want unchanged", got)
+	}
+	for _, name := range []string{strings.Repeat("a", 64), strings.Repeat("b", 100)} {
+		got := labelValueForBinding(name)
+		if errs := validation.IsValidLabelValue(got); len(errs) > 0 {
+			t.Errorf("labelValueForBinding(%q) = %q is not a valid label value: %v", name, got, errs)
+		}
+		if len(got) > 63 {
+			t.Errorf("labelValueForBinding(%q) has length %d > 63", name, len(got))
+		}
+		if got == name {
+			t.Errorf("labelValueForBinding(%q) returned the over-long name unchanged", name)
+		}
+		if again := labelValueForBinding(name); again != got {
+			t.Errorf("labelValueForBinding(%q) not deterministic: %q vs %q", name, got, again)
+		}
+	}
+	// Distinct long names that share the first 54 characters must not collide.
+	name1 := strings.Repeat("a", 54) + strings.Repeat("b", 10)
+	name2 := strings.Repeat("a", 54) + strings.Repeat("c", 10)
+	if labelValueForBinding(name1) == labelValueForBinding(name2) {
+		t.Errorf("distinct long names %q and %q mapped to the same label value %q", name1, name2, labelValueForBinding(name1))
+	}
+}
+
+func TestHandleWrappedObjectLongBindingName(t *testing.T) {
+	queue := workqueue.NewTypedRateLimitingQueueWithConfig(workqueue.DefaultTypedControllerRateLimiter[any](), workqueue.TypedRateLimitingQueueConfig[any]{Name: ControllerName})
+	defer queue.ShutDown()
+	ctlr := &genericTransportController{logger: logr.Discard(), workqueue: queue}
+
+	longName := strings.Repeat("a", 64)
+	wrapped := &unstructured.Unstructured{}
+	wrapped.SetLabels(map[string]string{originOwnerReferenceLabel: labelValueForBinding(longName)})
+	wrapped.SetAnnotations(map[string]string{originOwnerNameAnnotation: longName})
+	ctlr.handleWrappedObject(wrapped, "add")
+	if queue.Len() != 1 {
+		t.Fatalf("expected 1 queued item, got %d", queue.Len())
+	}
+	item, _ := queue.Get()
+	queue.Done(item)
+	if item != longName {
+		t.Errorf("handleWrappedObject enqueued %v, want full Binding name %q (preferring annotation over hashed label)", item, longName)
+	}
+
+	// Wrapped objects created before the annotation existed fall back to the label.
+	legacy := &unstructured.Unstructured{}
+	legacy.SetLabels(map[string]string{originOwnerReferenceLabel: "short-binding"})
+	ctlr.handleWrappedObject(legacy, "add")
+	if queue.Len() != 1 {
+		t.Fatalf("expected 1 queued item for legacy object, got %d", queue.Len())
+	}
+	item, _ = queue.Get()
+	queue.Done(item)
+	if item != "short-binding" {
+		t.Errorf("handleWrappedObject enqueued %v, want %q from label fallback", item, "short-binding")
 	}
 }
