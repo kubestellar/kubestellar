@@ -158,7 +158,7 @@ type Controller struct {
 	// Metrics
 	bindingPolicyReconcilesTotal     *metrics.CounterVec
 	bindingsTotal                    *metrics.CounterVec
-	bindingPolicyObjectsMatchedTotal *metrics.CounterVec
+	bindingPolicyObjectsMatchedTotal *metrics.Counter
 	reconciliationDuration           *metrics.Histogram
 	bindingResolutionLatency         *metrics.Histogram
 }
@@ -341,11 +341,11 @@ func makeController(logger logr.Logger,
 				Namespace: "kubestellar", Subsystem: "binding_controller", Name: "bindings_total",
 				Help: "Total number of Binding operations",
 			}, []string{"operation"}),
-		bindingPolicyObjectsMatchedTotal: metrics.NewCounterVec(
+		bindingPolicyObjectsMatchedTotal: metrics.NewCounter(
 			&metrics.CounterOpts{
 				Namespace: "kubestellar", Subsystem: "binding_controller", Name: "bindingpolicy_objects_matched_total",
 				Help: "Total number of objects matched by BindingPolicy",
-			}, []string{"bindingpolicy"}),
+			}),
 		reconciliationDuration: metrics.NewHistogram(
 			&metrics.HistogramOpts{
 				Namespace: "kubestellar", Subsystem: "binding_controller", Name: "reconciliation_duration_seconds",

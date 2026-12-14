@@ -76,7 +76,7 @@ func (c *Controller) updateResolutions(ctx context.Context, objIdentifier util.O
 			continue
 		}
 		logger.V(5).Info("BindingPolicy matched workload object", "policy", bindingPolicy.Name, "objIdentifier", objIdentifier)
-		c.bindingPolicyObjectsMatchedTotal.WithLabelValues(bindingPolicy.GetName()).Inc()
+		c.bindingPolicyObjectsMatchedTotal.Inc()
 
 		// obj is selected by bindingpolicy, update the bindingpolicy resolver
 		resolutionUpdated, err := c.bindingPolicyResolver.EnsureObjectData(bindingPolicy.GetName(),

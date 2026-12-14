@@ -443,7 +443,7 @@
           "format": "time_series",
           "instant": false,
           "interval": "$__rate_interval",
-          "legendFormat": "{{bindingpolicy}}",
+          "legendFormat": "",
           "refId": "A"
         }
       ],
