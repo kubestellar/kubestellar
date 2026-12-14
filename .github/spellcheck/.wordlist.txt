@@ -343,6 +343,7 @@ argo
 argocd
 argoproj
 args
+aspell
 aspirational
 autoscaling
 availableReplicas
@@ -600,9 +601,11 @@ policyreports
 popd
 pprof
 pre
+pre-commit
 prereqs
 programmatically
 prometheus
+pyspelling
 provisioner
 proxying
 ps
