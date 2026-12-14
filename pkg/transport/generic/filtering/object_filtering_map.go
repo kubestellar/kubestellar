@@ -21,18 +21,26 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/sets"
 )
 
 // cleanObjectSpecificsFunction is a function for cleaning fields from a specific object.
 // The function cleans the specific fields in place (object is modified).
 // If the object was retrieved using a lister, it's the caller responsibility
 // to do a DeepCopy before calling this function.
-type cleanObjectSpecificsFunction func(object *unstructured.Unstructured)
+//
+// generatedTokenSecretNames holds the names of Secrets that the API server
+// generated for the object (currently only meaningful for ServiceAccount
+// objects, whose .secrets[] entries are otherwise indistinguishable from
+// user-added ones). Callers that cannot determine the set pass nil, in which
+// case ServiceAccount cleaning keeps every entry.
+type cleanObjectSpecificsFunction func(object *unstructured.Unstructured, generatedTokenSecretNames sets.Set[string])
 
 func NewObjectFilteringMap() *ObjectFilteringMap {
 	filteringMap := map[schema.GroupVersionKind]cleanObjectSpecificsFunction{
-		corev1.SchemeGroupVersion.WithKind("Service"): cleanService,
-		batchv1.SchemeGroupVersion.WithKind("Job"):    cleanJob,
+		corev1.SchemeGroupVersion.WithKind("Service"):        cleanService,
+		batchv1.SchemeGroupVersion.WithKind("Job"):           cleanJob,
+		corev1.SchemeGroupVersion.WithKind("ServiceAccount"): cleanServiceAccount,
 	}
 
 	return &ObjectFilteringMap{
@@ -44,12 +52,12 @@ type ObjectFilteringMap struct {
 	gvkToFilteringFunc map[schema.GroupVersionKind]cleanObjectSpecificsFunction // map from GVK to clean object function
 }
 
-func (filteringMap *ObjectFilteringMap) CleanObjectSpecifics(object *unstructured.Unstructured) {
+func (filteringMap *ObjectFilteringMap) CleanObjectSpecifics(object *unstructured.Unstructured, generatedTokenSecretNames sets.Set[string]) {
 	gvk := object.GetObjectKind().GroupVersionKind()
 	filteringFunction, found := filteringMap.gvkToFilteringFunc[gvk]
 	if !found {
 		return // if no filtering function was defined for this gvk, do not clean any field
 	}
 	// otherwise, need to clean specific fields from this object
-	filteringFunction(object)
+	filteringFunction(object, generatedTokenSecretNames)
 }

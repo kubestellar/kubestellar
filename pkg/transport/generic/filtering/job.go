@@ -18,13 +18,14 @@ package filtering
 
 import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/sets"
 )
 
 func badJobKey(key string) bool {
 	return key == "controller-uid" || key == "batch.kubernetes.io/controller-uid"
 }
 
-func cleanJob(object *unstructured.Unstructured) {
+func cleanJob(object *unstructured.Unstructured, _ sets.Set[string]) {
 	objectU := object.UnstructuredContent()
 	changed := false
 	if jobAnnotations, found, _ := unstructured.NestedMap(objectU, "metadata", "annotations"); found {

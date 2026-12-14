@@ -730,13 +730,22 @@ func (c *genericTransportController) getWrapeesFromWDS(ctx context.Context, bind
 	groupResources := sets.New[metav1.GroupResource]()
 	wrapees := make([]WrapeeWithUID, 0)
 	kindToResource := map[schema.GroupKind]string{}
-	appendObj := func(gvr metav1.GroupVersionResource, object *unstructured.Unstructured, createOnly bool) {
+	appendObj := func(gvr metav1.GroupVersionResource, object *unstructured.Unstructured, createOnly bool) error {
 		gr := metav1.GroupResource{Group: gvr.Group, Resource: gvr.Resource}
 		groupResources.Insert(gr)
 		kindToResource[object.GroupVersionKind().GroupKind()] = gvr.Resource
+		var generatedTokenSecretNames sets.Set[string]
+		if object.GroupVersionKind() == serviceAccountGVK {
+			var err error
+			generatedTokenSecretNames, err = c.generatedTokenSecretNamesForSA(ctx, object)
+			if err != nil {
+				return err
+			}
+		}
 		wrapees = append(wrapees, WrapeeWithUID{
-			transport.NewWrapee(TransformObject(ctx, c.customTransformCollection, gr, object, binding.Name), createOnly),
+			transport.NewWrapee(TransformObject(ctx, c.customTransformCollection, gr, object, binding.Name, generatedTokenSecretNames), createOnly),
 			string(object.GetUID())})
+		return nil
 	}
 	// add cluster-scoped objects to the 'objectsToPropagate' slice
 	for _, clause := range binding.Spec.Workload.ClusterScope {
@@ -745,7 +754,9 @@ func (c *genericTransportController) getWrapeesFromWDS(ctx context.Context, bind
 		if err != nil {
 			return nil, nil, groupResources, fmt.Errorf("failed to get required cluster-scoped object '%s' with gvr %s from WDS - %w", clause.Name, gvr, err)
 		}
-		appendObj(clause.GroupVersionResource, object, clause.CreateOnly)
+		if err := appendObj(clause.GroupVersionResource, object, clause.CreateOnly); err != nil {
+			return nil, nil, groupResources, err
+		}
 	}
 	// add namespace-scoped objects to the 'objectsToPropagate' slice
 	for _, clause := range binding.Spec.Workload.NamespaceScope {
@@ -755,10 +766,71 @@ func (c *genericTransportController) getWrapeesFromWDS(ctx context.Context, bind
 			return nil, nil, groupResources, fmt.Errorf("failed to get required namespace-scoped object '%s' in namespace '%s' with gvr '%s' from WDS - %w", clause.Name,
 				clause.Namespace, gvr, err)
 		}
-		appendObj(clause.GroupVersionResource, object, clause.CreateOnly)
+		if err := appendObj(clause.GroupVersionResource, object, clause.CreateOnly); err != nil {
+			return nil, nil, groupResources, err
+		}
 	}
 
 	return wrapees, abstract.PrimitiveMapGet(kindToResource), groupResources, nil
+}
+
+// The distinct local names below avoid colliding with constants of similar
+// meaning in the filtering package.
+const (
+	generatedTokenSecretType        = "kubernetes.io/service-account-token"
+	generatedTokenSANamedAnnotation = "kubernetes.io/service-account.name"
+	generatedTokenSAUIDAnnotation   = "kubernetes.io/service-account.uid"
+)
+
+var (
+	secretsGVR        = corev1.SchemeGroupVersion.WithResource("secrets")
+	serviceAccountGVK = corev1.SchemeGroupVersion.WithKind("ServiceAccount")
+)
+
+// generatedTokenSecretNamesForSA returns the names of entries in the
+// ServiceAccount's .secrets[] that the API server generated for this
+// ServiceAccount, determined authoritatively by looking each referenced
+// Secret up in the WDS: the Secret must be of type
+// kubernetes.io/service-account-token and annotated for this ServiceAccount
+// (name annotation must match; if a UID annotation is present and this
+// ServiceAccount has a UID, it must match too). A reference to a Secret that
+// does not exist in the WDS is kept (not reported as generated); any lookup
+// error other than NotFound fails the call.
+func (c *genericTransportController) generatedTokenSecretNamesForSA(ctx context.Context, sa *unstructured.Unstructured) (sets.Set[string], error) {
+	result := sets.New[string]()
+	secrets, found, err := unstructured.NestedSlice(sa.Object, "secrets")
+	if err != nil || !found {
+		return result, nil
+	}
+	for _, entry := range secrets {
+		ref, ok := entry.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		name, ok := ref["name"].(string)
+		if !ok || name == "" {
+			continue
+		}
+		secret, err := c.wdsDynamicClient.Resource(secretsGVR).Namespace(sa.GetNamespace()).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			if errors.IsNotFound(err) {
+				continue // cannot verify; keep the entry
+			}
+			return nil, fmt.Errorf("failed to get Secret %q in namespace %q referenced by ServiceAccount %q from WDS - %w", name, sa.GetNamespace(), sa.GetName(), err)
+		}
+		if secretType, _, _ := unstructured.NestedString(secret.Object, "type"); secretType != generatedTokenSecretType {
+			continue
+		}
+		annotations := secret.GetAnnotations()
+		if annotations[generatedTokenSANamedAnnotation] != sa.GetName() {
+			continue
+		}
+		if uidAnnotation, present := annotations[generatedTokenSAUIDAnnotation]; present && sa.GetUID() != "" && uidAnnotation != string(sa.GetUID()) {
+			continue
+		}
+		result.Insert(name)
+	}
+	return result, nil
 }
 
 // computeDestToWrappedObjects returns the following five things.
@@ -1253,7 +1325,7 @@ func setLabel(object metav1.Object, key string, value any) {
 // 1. Removal that is common for all API objects;
 // 2. Removal that is specific to a Kind of object and fixed in KubeStellar code;
 // 3. Removal that is specific to a Kind of object and configured by API object(s).
-func TransformObject(ctx context.Context, ctc customTransformCollection, groupResource metav1.GroupResource, object *unstructured.Unstructured, bindingName string) *unstructured.Unstructured {
+func TransformObject(ctx context.Context, ctc customTransformCollection, groupResource metav1.GroupResource, object *unstructured.Unstructured, bindingName string, generatedTokenSecretNames sets.Set[string]) *unstructured.Unstructured {
 	objectCopy := object.DeepCopy() // don't modify object directly. create a copy before zeroing fields
 	objectCopy.SetManagedFields(nil)
 	objectCopy.SetFinalizers(nil)
@@ -1272,7 +1344,7 @@ func TransformObject(ctx context.Context, ctc customTransformCollection, groupRe
 	unstructured.RemoveNestedField(objectCopy.Object, "status")
 
 	// clean fields specific to the concrete object.
-	objectsFilter.CleanObjectSpecifics(objectCopy)
+	objectsFilter.CleanObjectSpecifics(objectCopy, generatedTokenSecretNames)
 
 	customChanges := ctc.getCustomTransformChanges(ctx, groupResource, bindingName)
 

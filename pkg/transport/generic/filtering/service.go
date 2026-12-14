@@ -18,6 +18,7 @@ package filtering
 
 import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/sets"
 
 	"github.com/kubestellar/kubestellar/pkg/abstract"
 )
@@ -27,7 +28,7 @@ const (
 	preserveNodePortValue   = "nodeport"
 )
 
-func cleanService(object *unstructured.Unstructured) {
+func cleanService(object *unstructured.Unstructured, _ sets.Set[string]) {
 	// Fields to remove
 	fieldsToDelete := []string{"ipFamilies",
 		"externalTrafficPolicy", "internalTrafficPolicy", "ipFamilyPolicy", "sessionAffinity"}
