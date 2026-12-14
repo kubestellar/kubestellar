@@ -1,9 +1,9 @@
 apiVersion: monitoring.coreos.com/v1
-kind: ServiceMonitor
+kind: PodMonitor
 metadata:
   name: %WDS%-ks-transport-controller
 spec:
-  endpoints:
+  podMetricsEndpoints:
   - interval: 15s
     path: /metrics
     port: metrics
@@ -11,6 +11,6 @@ spec:
   namespaceSelector:
     matchNames:
     - %WDS%-system
-  selector:
+  podSelector:
     matchLabels:
       app: ks-transport-controller

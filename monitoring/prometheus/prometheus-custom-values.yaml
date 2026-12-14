@@ -19,6 +19,9 @@ prometheus:
     serviceMonitorNamespaceSelector:
       matchLabels:
         kubernetes.io/metadata.name: ks-monitoring
+    podMonitorNamespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: ks-monitoring
 
     remoteWrite:
       - url: "%THANOS_HOST%/api/v1/receive"

@@ -98,7 +98,7 @@ If you have more than one WDS, you can run the above script with the `--space-na
 Optionally, check the prometheus service monitor objects for the WDS space:
 
 ```bash
-kubectl --context kind-kubeflex -n ks-monitoring get servicemonitor -l "app.kubernetes.io/part-of!=kube-prometheus-stack" | grep "wds1*"
+kubectl --context kind-kubeflex -n ks-monitoring get servicemonitor,podmonitor -l "app.kubernetes.io/part-of!=kube-prometheus-stack" | grep "wds1*"
 ```
 
 Output:

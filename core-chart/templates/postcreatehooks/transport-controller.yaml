@@ -73,6 +73,13 @@ spec:
             - -v={{.Values.verbosity.transport | default .Values.verbosity.default | default 4 }}
             - --max-num-wrapped={{.Values.transport_controller.max_num_wrapped}}
             - --max-size-wrapped={{.Values.transport_controller.max_size_wrapped}}
+            ports:
+            - containerPort: 8090
+              name: metrics
+              protocol: TCP
+            - containerPort: 8092
+              name: pprof
+              protocol: TCP
             volumeMounts:
             - name: wds-kubeconfig-volume
               mountPath: /etc/kube/wds
