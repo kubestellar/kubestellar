@@ -116,13 +116,48 @@ is_installed_docker() {
         'Docker version 20'
 }
 
+GO_MIN_VERSION="1.26" # keep in sync with go.mod (go 1.26.12); this script must stay self-contained for curl-to-bash use
+
+version_lt() {
+    # returns 0 iff dotted-numeric $1 is less than $2; handles 1.9 vs 1.26 and missing components
+    local IFS=.
+    local -a a b
+    a=($1)
+    b=($2)
+    local i x y
+    i=0
+    while [ "$i" -lt "${#b[@]}" ]; do
+        x=$((10#${a[i]:-0}))
+        y=$((10#${b[i]:-0}))
+        if [ "$x" -lt "$y" ]; then return 0; fi
+        if [ "$x" -gt "$y" ]; then return 1; fi
+        i=$((i+1))
+    done
+    return 1
+}
+
+bare_dotted_version() {
+    # $1 = raw version line, $2 = field number holding the version token
+    echo "$1" | awk -v f="$2" '{print $f}' | sed -E 's/^(go|v)//; s/[^0-9.].*//'
+}
+
 is_installed_go() {
-    is_installed 'Go' \
-        'go' \
-        'go version' \
-        'go version' \
-        'https://go.dev/doc/install' \
-        'go version 1.23'
+    if ! which go > /dev/null; then
+        echo -e "\033[0;31mX\033[0m Go"
+        echov "  how to install: https://go.dev/doc/install; get at least version $GO_MIN_VERSION"
+        if [ "$assert" == "true" ]; then exit 2; fi
+        return 0
+    fi
+    local raw bare
+    raw=$(go version 2>/dev/null)
+    bare=$(bare_dotted_version "$raw" 3)
+    if [ "$bare" == "" ]; then bare=$(bare_dotted_version "$raw" 4); fi
+    echo -e "\033[0;32m\xE2\x9C\x94\033[0m Go ($raw)"
+    if version_lt "$bare" "$GO_MIN_VERSION"; then
+        echo -e "\033[0;31mX\033[0m  structured version '$bare' is less than required minimum '$GO_MIN_VERSION'" >&2
+        exit 2
+    fi
+    echov "     path: $(which go)"
 }
 
 is_installed_ginkgo() {
@@ -171,13 +206,24 @@ is_installed_kcp() {
         'dontcare'
 }
 
+KFLEX_MIN_VERSION="0.9.8" # keep in sync with kubeflex-operator pin in core-chart/Chart.yaml
+
 is_installed_kflex() {
-    is_installed 'KubeFlex' \
-        'kflex' \
-        'kflex version | grep "^Kubeflex version:"' \
-        'kflex version | grep "^Kubeflex version:"' \
-        'https://github.com/kubestellar/kubeflex' \
-        'Kubeflex version: v0.9.3'
+    if ! which kflex > /dev/null; then
+        echo -e "\033[0;31mX\033[0m KubeFlex"
+        echov "  how to install: https://github.com/kubestellar/kubeflex; get at least version $KFLEX_MIN_VERSION"
+        if [ "$assert" == "true" ]; then exit 2; fi
+        return 0
+    fi
+    local raw bare
+    raw=$(kflex version 2>/dev/null | grep "^Kubeflex version:")
+    bare=$(bare_dotted_version "$raw" 3)
+    echo -e "\033[0;32m\xE2\x9C\x94\033[0m KubeFlex ($raw)"
+    if version_lt "$bare" "$KFLEX_MIN_VERSION"; then
+        echo -e "\033[0;31mX\033[0m  structured version '$bare' is less than required minimum '$KFLEX_MIN_VERSION'" >&2
+        exit 2
+    fi
+    echov "     path: $(which kflex)"
 }
 
 is_installed_kind() {
