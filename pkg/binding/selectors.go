@@ -52,7 +52,8 @@ func (c *Controller) updateResolutions(ctx context.Context, objIdentifier util.O
 
 	objMR, ok := obj.(mrObject)
 	if !ok {
-		return fmt.Errorf("object is not an mrObject")
+		logger.Error(nil, "Skipping unexpected workload object type", "object", objIdentifier, "type", fmt.Sprintf("%T", obj))
+		return nil
 	}
 	objBeingDeleted := isBeingDeleted(obj)
 
