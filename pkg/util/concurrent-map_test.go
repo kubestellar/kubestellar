@@ -3,6 +3,7 @@ package util
 import (
 	"sync"
 	"testing"
+	"time"
 )
 
 // TestConcurrentMap_Basic verifies standard operations under parallel load.
@@ -39,16 +40,20 @@ func TestConcurrentMap_Iterator_SafeMutation(t *testing.T) {
 	cm.Set("key1", 100)
 	cm.Set("key2", 200)
 
-	err := cm.Iterator(func(k string, v int) error {
-		if k == "key1" {
-			// Simulating mutation during iteration (would deadlock previously)
+	done := make(chan error, 1)
+	go func() {
+		done <- cm.Iterator(func(k string, v int) error {
 			cm.Set("key1_updated", 150)
+			return nil
+		})
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
 		}
-		return nil
-	})
-
-	if err != nil {
-		t.Fatalf("unexpected error during iteration: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Iterator blocked while its callback modified the map")
 	}
 
 	if _, ok := cm.Get("key1_updated"); !ok {

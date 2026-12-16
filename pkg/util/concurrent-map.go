@@ -31,12 +31,9 @@ type ConcurrentMap[K comparable, V any] interface {
 	// false. Getting a key does not guarantee that no other goroutine will
 	// also work with it.
 	Get(key K) (V, bool)
-	// Iterator iterates over the map and calls the given function for each
-	// key/value pair sequentially.
-	// If the given function returns an error, the iteration is stopped and
-	// the error is returned.
-	// During the iteration, the map must not be mutated by the given function.
-	// If the map is mutated during the iteration, the behavior is undefined.
+	// Iterator visits a shallow snapshot of the key/value pairs, stopping
+	// on the first error. The callback runs without the map lock, so it may
+	// mutate the map without changing which entries this call visits.
 	Iterator(yield func(K, V) error) error
 	// Len returns the number of items in the map.
 	Len() int
@@ -82,22 +79,21 @@ func (mm *rwMutexMap[K, V]) Get(key K) (V, bool) {
 	return value, ok
 }
 
-// Iterator iterates over a snapshot of the map and calls the given function
-// for each key/value pair sequentially. This prevents deadlocks if the
-// yield function attempts to mutate the map or blocks execution.
-// If the given function returns an error, the iteration is stopped and
-// the error is returned.
+// Iterator copies the entries under the read lock before calling yield.
 func (mm *rwMutexMap[K, V]) Iterator(yield func(K, V) error) error {
+	type entry struct {
+		key   K
+		value V
+	}
 	mm.RLock()
-	// Take a snapshot of keys and values to release lock early
-	snapshot := make(map[K]V, len(mm.m))
+	snapshot := make([]entry, 0, len(mm.m))
 	for k, v := range mm.m {
-		snapshot[k] = v
+		snapshot = append(snapshot, entry{k, v})
 	}
 	mm.RUnlock()
 
-	for k, v := range snapshot {
-		if err := yield(k, v); err != nil {
+	for _, item := range snapshot {
+		if err := yield(item.key, item.value); err != nil {
 			return err
 		}
 	}
