@@ -99,8 +99,7 @@ func (c *Controller) syncCRD(ctx context.Context, objIdentifier util.ObjectIdent
 			logger.V(5).Info("Informer is already absent.", "gvr", gvr)
 		} else {
 			logger.V(2).Info("API should not be watched, ensuring the informer's absence.", "gvr", gvr)
-			// close channel
-			close(stopper)
+			stopper()
 		}
 		// remove entries for gvr
 		c.informers.Remove(gvr)
@@ -192,10 +191,7 @@ func (c *Controller) startInformersForNewAPIResources(ctx context.Context, toSta
 		logger.V(3).Info("Setting lister", "gvr", gvr)
 		c.listers.Set(gvr, cache.NewGenericLister(informer.GetIndexer(), gvr.GroupResource()))
 
-		// add the stopper since it necessarily does not exist
-		stopper := make(chan struct{})
-		logger.V(3).Info("Setting stopper", "gvr", gvr)
-		c.stoppers.Set(gvr, stopper)
+		stopper := c.informerStop(ctx, gvr)
 
 		// add the informer since it necessarily does not exist
 		logger.V(3).Info("Setting and running informer", "gvr", gvr)
