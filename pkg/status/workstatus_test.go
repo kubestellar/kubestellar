@@ -22,11 +22,11 @@ import (
 	"reflect"
 	"testing"
 
+	appsv1 "k8s.io/api/apps/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	appsv1 "k8s.io/api/apps/v1"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/cache"
@@ -186,7 +186,7 @@ func TestUpdateObjectStatus_NoOpWhenStatusAlreadyMatches(t *testing.T) {
 	statusUpdateCalled := false
 	fakeDynClient.PrependReactor("update", "deployments", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		// only flag if this is a status subresource update, not a label update
-		if action.(k8stesting.UpdateAction).GetSubresource() == "status" {
+		if action.GetSubresource() == "status" {
 			statusUpdateCalled = true
 		}
 		return false, nil, nil
@@ -230,5 +230,38 @@ func TestUpdateObjectStatus_NoOpWhenNilStatusAndNoLabel(t *testing.T) {
 
 	if updateCalled {
 		t.Error("UpdateStatus was called when status was nil and no label present")
+	}
+}
+
+func TestUpdateObjectStatus_LabelRemovalPreservesCachedObject(t *testing.T) {
+	for _, key := range []string{util.BindingPolicyLabelSingletonStatusKey, util.BindingPolicyLabelMultiWECStatusKey} {
+		t.Run(key, func(t *testing.T) {
+			obj := newTestUnstructured("test-ns", "test-deploy", map[string]any{})
+			obj.SetLabels(map[string]string{key: "true"})
+			dyn := dynamicfake.NewSimpleDynamicClient(newFakeScheme(), obj)
+			c := &Controller{wdsDynClient: dyn}
+			id := newTestObjectIdentifier(obj.GetNamespace(), obj.GetName())
+			if err := c.updateObjectStatus(t.Context(), id, nil, newTestListers(obj), false); err != nil {
+				t.Fatal(err)
+			}
+			if obj.GetLabels()[key] != "true" {
+				t.Fatal("label removal mutated the cached object")
+			}
+			actions := dyn.Actions()
+			if len(actions) != 1 || actions[0].GetVerb() != "update" || actions[0].GetSubresource() != "" {
+				t.Fatalf("expected a single label update, got %v", actions)
+			}
+			update, ok := actions[0].(k8stesting.UpdateAction)
+			if !ok {
+				t.Fatalf("unexpected action type %T", actions[0])
+			}
+			updated, ok := update.GetObject().(*unstructured.Unstructured)
+			if !ok {
+				t.Fatalf("unexpected object type %T", update.GetObject())
+			}
+			if _, present := updated.GetLabels()[key]; present {
+				t.Fatal("label still present in the update")
+			}
+		})
 	}
 }
