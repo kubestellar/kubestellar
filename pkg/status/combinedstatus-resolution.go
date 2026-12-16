@@ -826,11 +826,7 @@ func handleAggregationReadLocked(scName string, scData *statusCollectorData) *v1
 		for _, groupByNamedExp := range scData.collectorSpec.GroupBy {
 			groupByValue := wsData.groupByEval[groupByNamedExp.Name]
 
-			val := groupByValue.Value()
-			var mapKey any = val
-			if val != nil && !reflect.TypeOf(val).Comparable() {
-				mapKey = fmt.Sprintf("%#v", val)
-			}
+			mapKey := groupByKey(groupByValue.Value())
 
 			// ensure unique number mapping for the value
 			uid, exists := ValueToNumber[mapKey]
@@ -1269,4 +1265,16 @@ func isWholeWord(s *string, idx, length int) bool {
 	}
 
 	return true
+}
+
+// Keep formatted composite values in a separate key space from scalar strings.
+func groupByKey(value any) any {
+	if value == nil || reflect.ValueOf(value).Comparable() {
+		return value
+	}
+	type compositeKey struct {
+		typ  reflect.Type
+		repr string
+	}
+	return compositeKey{reflect.TypeOf(value), fmt.Sprintf("%#v", value)}
 }
