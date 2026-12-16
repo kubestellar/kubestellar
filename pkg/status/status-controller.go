@@ -200,13 +200,18 @@ func (c *Controller) HandleWorkloadObjectEvent(gvr schema.GroupVersionResource, 
 func (c *Controller) Start(parentCtx context.Context, workers int, cListers chan interface{}) error {
 	logger := klog.FromContext(parentCtx).WithName(ControllerName)
 	ctx := klog.NewContext(parentCtx, logger)
-	errChan := make(chan error, 1)
+	errChan := make(chan error)
+	started := make(chan struct{})
 	go func() {
 		err := c.run(ctx, workers, cListers)
-		if err != nil {
-			logger.Error(err, "status-controller failed")
+		select {
+		case errChan <- err:
+			// Start returns early errors to its caller for logging.
+		case <-started:
+			if err != nil {
+				logger.Error(err, "status-controller failed")
+			}
 		}
-		errChan <- err
 	}()
 
 	// check for errors at startup, after all started we let it continue
@@ -215,6 +220,7 @@ func (c *Controller) Start(parentCtx context.Context, workers int, cListers chan
 	case err := <-errChan:
 		return err
 	case <-time.After(3 * time.Second):
+		close(started)
 		return nil
 	}
 }
