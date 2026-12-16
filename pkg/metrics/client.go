@@ -111,7 +111,7 @@ type clientResourceMetrics struct {
 
 var _ MultiSpaceClientMetrics = &multiSpaceClientMetrics{}
 
-// NewMultiSpaceClientMetrics creates a new multiSpaceClientMetrics for tracking API call latency.
+// NewMultiSpaceClientMetrics creates metrics to track API call latency across spaces.
 func NewMultiSpaceClientMetrics() *multiSpaceClientMetrics {
 	return &multiSpaceClientMetrics{
 		CallLatency: k8smetrics.NewHistogramVec(&k8smetrics.HistogramOpts{

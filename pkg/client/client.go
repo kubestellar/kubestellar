@@ -29,7 +29,8 @@ import (
 	controlv1alpha1 "github.com/kubestellar/kubestellar/api/control/v1alpha1"
 )
 
-// GetClient creates and returns a new controller-runtime client with the required schemes registered.
+// GetClient creates a controller-runtime client with the required schemes registered.
+// It exits the process if configuration, scheme registration, or client creation fails.
 func GetClient() *client.Client {
 	logger := klog.Background().WithName("client")
 
