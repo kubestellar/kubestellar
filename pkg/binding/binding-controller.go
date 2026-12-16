@@ -657,6 +657,7 @@ func verbsSupportInformers(verbs []string) bool {
 func (c *Controller) handleObject(oldObj, obj any, resource string, eventType WorkloadEventType, wasDeletedFinalStateUnknown bool) {
 	objMR, ok := obj.(mrObject)
 	if !ok {
+		c.logger.V(4).Info("Skipping unexpected workload event", "type", fmt.Sprintf("%T", obj), "resource", resource, "eventType", eventType)
 		return
 	}
 	oldObjMR, _ := oldObj.(mrObject)
@@ -784,6 +785,7 @@ func getObject(lister cache.GenericLister, namespace, name string) (runtime.Obje
 func isBeingDeleted(obj runtime.Object) bool {
 	mObj, ok := obj.(metav1.Object)
 	if !ok {
+		klog.V(4).InfoS("Cannot check deletion without object metadata", "type", fmt.Sprintf("%T", obj))
 		return false
 	}
 	return mObj.GetDeletionTimestamp() != nil
