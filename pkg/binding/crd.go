@@ -149,13 +149,14 @@ func (c *Controller) startInformersForNewAPIResources(ctx context.Context, toSta
 		logger.V(2).Info("New API added. Starting informer for:", "group", toStart.groupVersion.Group,
 			"version", toStart.groupVersion, "kind", toStart.resource.Kind, "resource", toStart.resource.Name)
 
+		informerCtx, cancel := context.WithCancel(ctx)
 		informer := cache.NewSharedIndexInformer(
 			&cache.ListWatch{
 				ListFunc: func(options metav1.ListOptions) (runtime.Object, error) {
-					return c.dynamicClient.Resource(gvr).List(ctx, options)
+					return c.dynamicClient.Resource(gvr).List(informerCtx, options)
 				},
 				WatchFunc: func(options metav1.ListOptions) (watch.Interface, error) {
-					return c.dynamicClient.Resource(gvr).Watch(ctx, options)
+					return c.dynamicClient.Resource(gvr).Watch(informerCtx, options)
 				},
 			},
 			nil,
@@ -200,6 +201,15 @@ func (c *Controller) startInformersForNewAPIResources(ctx context.Context, toSta
 		// add the informer since it necessarily does not exist
 		logger.V(3).Info("Setting and running informer", "gvr", gvr)
 		c.informers.Set(gvr, informer)
-		go informer.Run(stopper)
+		// CRD deletion closes stopper. Parent cancellation also stops the
+		// informer and any outstanding list or watch without closing it twice.
+		go func() {
+			defer cancel()
+			select {
+			case <-stopper:
+			case <-informerCtx.Done():
+			}
+		}()
+		go informer.Run(informerCtx.Done())
 	}
 }
