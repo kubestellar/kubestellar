@@ -409,17 +409,24 @@ func shouldSkipUpdate(old, new interface{}) bool {
 	return newMObj.GetResourceVersion() == oldMObj.GetResourceVersion()
 }
 
-func objNotInThisWDS(obj interface{}, thisWDS string) bool {
-	var mObj metav1.Object
-	var ok bool
-	if mObj, ok = obj.(metav1.Object); !ok {
-		if dfsu, isDFSU := obj.(cache.DeletedFinalStateUnknown); isDFSU {
-			if mObj, ok = dfsu.Obj.(metav1.Object); !ok {
-				return false
-			}
-		} else {
-			return false
+func unwrapWorkStatus(obj any) any {
+	switch tombstone := obj.(type) {
+	case cache.DeletedFinalStateUnknown:
+		return tombstone.Obj
+	case *cache.DeletedFinalStateUnknown:
+		if tombstone == nil {
+			return nil
 		}
+		return tombstone.Obj
+	default:
+		return obj
+	}
+}
+
+func objNotInThisWDS(obj interface{}, thisWDS string) bool {
+	mObj, ok := unwrapWorkStatus(obj).(metav1.Object)
+	if !ok {
+		return false
 	}
 
 	objWDS, ok := mObj.GetLabels()[originWdsLabelKey]
@@ -430,18 +437,10 @@ func objNotInThisWDS(obj interface{}, thisWDS string) bool {
 // At this time it is very simple, more complex processing might be required here
 func (c *Controller) handleWorkStatus(ctx context.Context, eventType string, obj any) {
 	logger := klog.FromContext(ctx)
-	var runtimeObj runtime.Object
-	var ok bool
-	if runtimeObj, ok = obj.(runtime.Object); !ok {
-		if dfsu, isDFSU := obj.(cache.DeletedFinalStateUnknown); isDFSU {
-			if runtimeObj, ok = dfsu.Obj.(runtime.Object); !ok {
-				logger.Error(nil, "informer obj is neither runtime.Object nor cache.DeletedFinalStateUnknown with runtime.Object", "obj", obj)
-				return
-			}
-		} else {
-			logger.Error(nil, "informer obj is neither runtime.Object nor cache.DeletedFinalStateUnknown", "obj", obj)
-			return
-		}
+	runtimeObj, ok := unwrapWorkStatus(obj).(runtime.Object)
+	if !ok {
+		logger.Error(nil, "Invalid WorkStatus informer object", "type", fmt.Sprintf("%T", obj))
+		return
 	}
 	wsRef, err := runtimeObjectToWorkStatusRef(runtimeObj)
 	if err != nil {
