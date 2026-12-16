@@ -31,12 +31,9 @@ type ConcurrentMap[K comparable, V any] interface {
 	// false. Getting a key does not guarantee that no other goroutine will
 	// also work with it.
 	Get(key K) (V, bool)
-	// Iterator iterates over the map and calls the given function for each
-	// key/value pair sequentially.
-	// If the given function returns an error, the iteration is stopped and
-	// the error is returned.
-	// During the iteration, the map must not be mutated by the given function.
-	// If the map is mutated during the iteration, the behavior is undefined.
+	// Iterator visits a shallow snapshot of the key/value pairs, stopping
+	// on the first error. The callback runs without the map lock, so it may
+	// mutate the map without changing which entries this call visits.
 	Iterator(yield func(K, V) error) error
 	// Len returns the number of items in the map.
 	Len() int
@@ -82,12 +79,7 @@ func (mm *rwMutexMap[K, V]) Get(key K) (V, bool) {
 	return value, ok
 }
 
-// Iterator iterates over the map and calls the given function for each
-// key/value pair sequentially.
-// If the given function returns an error, the iteration is stopped and
-// the error is returned.
-// During the iteration, the map must not be mutated by the given function.
-// If the map is mutated during the iteration, the behavior is undefined.
+// Iterator copies the entries under the read lock before calling yield.
 func (mm *rwMutexMap[K, V]) Iterator(yield func(K, V) error) error {
 	snapshot := func() map[K]V {
 		mm.RLock()
