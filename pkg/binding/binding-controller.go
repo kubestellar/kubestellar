@@ -145,7 +145,7 @@ type Controller struct {
 	apiResourceLists []*metav1.APIResourceList
 	listers          util.ConcurrentMap[schema.GroupVersionResource, cache.GenericLister]
 	informers        util.ConcurrentMap[schema.GroupVersionResource, cache.SharedIndexInformer]
-	stoppers         util.ConcurrentMap[schema.GroupVersionResource, chan struct{}]
+	stoppers         util.ConcurrentMap[schema.GroupVersionResource, context.CancelFunc]
 
 	bindingPolicyResolver BindingPolicyResolver
 
@@ -320,7 +320,7 @@ func makeController(logger logr.Logger,
 		apiResourceLists:            apiResourceLists,
 		listers:                     util.NewConcurrentMap[schema.GroupVersionResource, cache.GenericLister](),
 		informers:                   util.NewConcurrentMap[schema.GroupVersionResource, cache.SharedIndexInformer](),
-		stoppers:                    util.NewConcurrentMap[schema.GroupVersionResource, chan struct{}](),
+		stoppers:                    util.NewConcurrentMap[schema.GroupVersionResource, context.CancelFunc](),
 		bindingPolicyResolver:       NewBindingPolicyResolver(),
 		workqueue:                   workqueue.NewTypedRateLimitingQueueWithConfig(ratelimiter, workqueue.TypedRateLimitingQueueConfig[any]{Name: ControllerName + "-" + wdsName}),
 		allowedGroupsSet:            allowedGroupsSet,
@@ -396,6 +396,8 @@ func (c *Controller) GetBindingPolicyResolver() BindingPolicyResolver {
 
 // Invoked by Start() to run the controller
 func (c *Controller) run(ctx context.Context, workers int, cListers chan interface{}) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	defer c.workqueue.ShutDown()
 
 	logger := klog.FromContext(ctx)
@@ -461,18 +463,7 @@ func (c *Controller) run(ctx context.Context, workers int, cListers chan interfa
 				// create and index the lister
 				c.listers.Set(gvr, cache.NewGenericLister(informer.GetIndexer(), gvr.GroupResource()))
 
-				// run the informer
-				// we need to be able to stop informers for APIs (CRDs) that are removed
-				// after startup, therefore we use a stopper channel for each informer
-				// instead than informerFactory.Start(ctx.Done())
-				stopper := make(chan struct{})
-				go func(s chan struct{}) {
-					<-ctx.Done()
-					defer func() { recover() }()
-					close(s)
-				}(stopper)
-				c.stoppers.Set(gvr, stopper)
-				go informer.Run(stopper)
+				go informer.Run(c.informerStop(ctx, gvr))
 			}
 		}
 	}
@@ -811,4 +802,12 @@ func (c *Controller) populateBindingPolicyResolverWithExistingBindingPolicies() 
 	}
 
 	return nil
+}
+
+// informerStop lets CRD removal and controller shutdown stop the same
+// informer safely, regardless of which happens first.
+func (c *Controller) informerStop(ctx context.Context, gvr schema.GroupVersionResource) <-chan struct{} {
+	informerCtx, cancel := context.WithCancel(ctx)
+	c.stoppers.Set(gvr, cancel)
+	return informerCtx.Done()
 }
