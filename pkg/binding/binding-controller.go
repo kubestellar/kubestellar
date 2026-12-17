@@ -111,6 +111,33 @@ func isExcludedGroupResource(gr schema.GroupResource) bool {
 	return excludedGroupResources[gr]
 }
 
+// excludedDownsyncSelections describes BindingPolicy downsync clauses that select
+// API groups/resources excluded from discovery. Such objects are never downsynced,
+// so callers surface the result via BindingPolicy status and log.
+func excludedDownsyncSelections(policy *v1alpha1.BindingPolicy) []string {
+	var excluded []string
+	for _, clause := range policy.Spec.Downsync {
+		if clause.APIGroup == nil {
+			continue
+		}
+		group := *clause.APIGroup
+		if excludedGroups[group] {
+			excluded = append(excluded, group)
+			continue
+		}
+		for _, resource := range clause.Resources {
+			if resource == "*" {
+				continue
+			}
+			gr := schema.GroupResource{Group: group, Resource: resource}
+			if isExcludedGroupResource(gr) {
+				excluded = append(excluded, gr.String())
+			}
+		}
+	}
+	return excluded
+}
+
 const (
 	bindingQueueingDelay = 2 * time.Second
 	// https://github.com/kubernetes/kubernetes/blob/5d527dcf1265d7fcd0e6c8ec511ce16cc6a40699/staging/src/k8s.io/cli-runtime/pkg/genericclioptions/config_flags.go#L477
@@ -427,6 +454,7 @@ func (c *Controller) run(ctx context.Context, workers int, cListers chan interfa
 				Resource: resource.Name,
 			}
 			if isExcludedGroupResource(gr) {
+				logger.V(1).Info("Excluded resource will not be downsynced", "resource", fmt.Sprintf("%s/%s", gr.Group, gr.Resource))
 				continue
 			}
 			informable := verbsSupportInformers(resource.Verbs)
