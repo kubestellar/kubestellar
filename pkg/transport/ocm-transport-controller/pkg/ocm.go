@@ -36,6 +36,30 @@ const (
 	wrappedObjectAPIVersion = "work.open-cluster-management.io/v1"
 )
 
+// ignoreFieldsForStorage lists JSON paths for fields that are immutable after
+// creation and may be defaulted on the spoke (e.g. storageClassName). Ignoring
+// them on subsequent applies prevents "spec is immutable after creation" failures
+// when the hub tries to reset a defaulted value to empty.
+var ignoreFieldsForStorage = []workv1.IgnoreField{
+	{
+		Condition: workv1.IgnoreFieldsConditionOnSpokePresent,
+		JSONPaths: []string{
+			".spec.storageClassName",
+			".spec.volumeName",
+			".spec.volumeAttributesClassName",
+		},
+	},
+}
+
+// serverSideApplyStrategy is the update strategy used for objects that must
+// tolerate spoke-side defaulting of immutable fields.
+var serverSideApplyStrategy = workv1.UpdateStrategy{
+	Type: workv1.UpdateStrategyTypeServerSideApply,
+	ServerSideApply: &workv1.ServerSideApplyConfig{
+		IgnoreFields: ignoreFieldsForStorage,
+	},
+}
+
 func NewOCMTransport() transport.Transport {
 	return &ocm{}
 }
@@ -50,9 +74,9 @@ func (ocm *ocm) WrapObjects(wrapees []transport.Wrapee, kindToResource func(sche
 	var configs []workv1.ManifestConfigOption
 	for i, wrapee := range wrapees {
 		manifests[i].RawExtension = runtime.RawExtension{Object: wrapee.Object}
+		gvk := wrapee.Object.GroupVersionKind()
+		rsc := kindToResource(gvk.GroupKind())
 		if wrapee.CreateOnly {
-			gvk := wrapee.Object.GroupVersionKind()
-			rsc := kindToResource(gvk.GroupKind())
 			configs = append(configs, workv1.ManifestConfigOption{
 				ResourceIdentifier: workv1.ResourceIdentifier{
 					Group:     gvk.Group,
@@ -61,6 +85,16 @@ func (ocm *ocm) WrapObjects(wrapees []transport.Wrapee, kindToResource func(sche
 					Name:      wrapee.Object.GetName(),
 				},
 				UpdateStrategy: &createOnlyStrategy,
+			})
+		} else {
+			configs = append(configs, workv1.ManifestConfigOption{
+				ResourceIdentifier: workv1.ResourceIdentifier{
+					Group:     gvk.Group,
+					Resource:  rsc,
+					Namespace: wrapee.Object.GetNamespace(),
+					Name:      wrapee.Object.GetName(),
+				},
+				UpdateStrategy: &serverSideApplyStrategy,
 			})
 		}
 	}
