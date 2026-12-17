@@ -99,6 +99,8 @@ func (c *Controller) handleMultiWEC(ctx context.Context, wObjID util.ObjectIdent
 			aggregatedStatus, errAggregate = aggregation.AggregateReplicaSetStatus(statuses)
 		case "DaemonSet":
 			aggregatedStatus, errAggregate = aggregation.AggregateDaemonSetStatus(statuses)
+		case "StatefulSet":
+			aggregatedStatus, errAggregate = aggregation.AggregateStatefulSetStatus(statuses)
 		}
 	default:
 		// for generic
