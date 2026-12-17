@@ -50,7 +50,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          bash <(curl -sSL https://raw.githubusercontent.com/open-cluster-management-io/clusteradm/refs/tags/v1.0.0/install.sh) 1.0.0
+          bash <(curl -sSL https://raw.githubusercontent.com/open-cluster-management-io/clusteradm/refs/tags/v1.4.0/install.sh) 1.4.0
           wget -nv https://github.com/kubestellar/kubeflex/releases/download/v0.9.8/kubeflex_0.9.8_linux_amd64.tar.gz
           tar -xvf kubeflex_0.9.8_linux_amd64.tar.gz bin/kflex
           mv bin/kflex /usr/local/bin
@@ -182,7 +182,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          bash <(curl -sSL https://raw.githubusercontent.com/open-cluster-management-io/clusteradm/refs/tags/v1.0.0/install.sh) 1.0.0
+          bash <(curl -sSL https://raw.githubusercontent.com/open-cluster-management-io/clusteradm/refs/tags/v1.4.0/install.sh) 1.4.0
           wget -nv https://github.com/kubestellar/kubeflex/releases/download/v0.9.8/kubeflex_0.9.8_linux_amd64.tar.gz
           tar -xvf kubeflex_0.9.8_linux_amd64.tar.gz bin/kflex
           mv bin/kflex /usr/local/bin
