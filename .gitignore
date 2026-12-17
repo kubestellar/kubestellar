@@ -1,5 +1,12 @@
 .kcp*
 *.log
+# agent-generated log files — never committed to the repo
+*_log.md
+*-diagnosis.md
+*-summary.txt
+pr.md
+reviewer_log.md
+
 coverage.*
 cover.out
 tools
