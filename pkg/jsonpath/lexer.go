@@ -25,9 +25,27 @@ import (
 	js_ast "github.com/dop251/goja/ast"
 )
 
+// SegmentKind describes the kind of one segment of a JSONPath query.
+type SegmentKind int
+
+const (
+	// SegmentKindField selects one named member of an object (`.name` or `["name"]`).
+	SegmentKindField SegmentKind = iota
+	// SegmentKindWildcard selects every member of an object (`.*`) or every element of an array (`[*]`).
+	SegmentKindWildcard
+)
+
+// Segment is one segment of a JSONPath query.
+type Segment struct {
+	Kind SegmentKind
+	Key  string // field name for SegmentKindField; empty for SegmentKindWildcard
+}
+
 // Query represents a parsed query in a very restricted subset of JSONPath (RFC 9535).
-// The only supported segment functionality is selecting one definite member of a JSON object.
-type Query []string
+// The supported segment functionality is selecting one object member via `.name` or
+// `["name"]`, and wildcard traversal via `.*` (every object member) or `[*]`
+// (every array element).
+type Query []Segment
 
 // ParseQuery parses a very restricted form of JSONPath expression into a Query.
 // This parser only accepts segments of the form `.name` or `[string]`.
@@ -81,49 +99,67 @@ func (lxr *Lexer) GetPosition() (int, bool) { return lxr.chrPos, lxr.eof }
 // The Lexer is left looking at the first character after the Query
 // or EOF.
 func (lxr *Lexer) ScanQuery() (Query, error) {
-	query := Query{}
+	var q Query
 	if lxr.chr != '$' {
-		return query, fmt.Errorf("syntax error at %d: missing root identifier (dollar sign)", lxr.chrPos)
+		return q, fmt.Errorf("syntax error at %d: missing root identifier (dollar sign)", lxr.chrPos)
 	}
 	if err := lxr.advance(); err != nil {
-		return query, err
+		return q, err
 	}
 	for !lxr.eof {
-		if lxr.chr == '.' {
+		switch lxr.chr {
+		case '.':
 			if err := lxr.advance(); err != nil {
-				return query, err
+				return q, err
 			}
-			if !isNameFirst(lxr.chr) {
-				return query, fmt.Errorf("syntax error at %d: expected member-name-shorthand, got %q", lxr.chrPos, lxr.chr)
-			}
-			if next, err := lxr.nextIdentifier(); err != nil {
-				return query, err
+			if lxr.chr == '*' {
+				if err := lxr.advance(); err != nil {
+					return q, err
+				}
+				q = append(q, Segment{Kind: SegmentKindWildcard})
+			} else if !isNameFirst(lxr.chr) {
+				return q, fmt.Errorf("syntax error at %d: expected member-name-shorthand or '*', got %q", lxr.chrPos, lxr.chr)
+			} else if next, err := lxr.nextIdentifier(); err != nil {
+				return q, err
 			} else {
-				query = append(query, next)
+				q = append(q, Segment{Kind: SegmentKindField, Key: next})
 			}
-		} else if lxr.chr == '[' {
+		case '[':
 			if err := lxr.advance(); err != nil {
-				return query, err
+				return q, err
 			}
-			if lxr.chr != '"' {
-				return query, fmt.Errorf("syntax error at %d: expected open quote, got %q", lxr.chrPos, lxr.chr)
-			}
-			if next, err := lxr.nextString(); err != nil {
-				return query, err
+			if lxr.chr == '*' {
+				if err := lxr.advance(); err != nil {
+					return q, err
+				}
+				if lxr.chr != ']' {
+					return q, fmt.Errorf("syntax error at %d: missing close bracket after '*', got %q", lxr.chrPos, lxr.chr)
+				}
+				if err := lxr.advance(); err != nil {
+					return q, err
+				}
+				q = append(q, Segment{Kind: SegmentKindWildcard})
 			} else {
-				query = append(query, next)
+				if lxr.chr != '"' {
+					return q, fmt.Errorf("syntax error at %d: expected open quote or '*', got %q", lxr.chrPos, lxr.chr)
+				}
+				if next, err := lxr.nextString(); err != nil {
+					return q, err
+				} else {
+					q = append(q, Segment{Kind: SegmentKindField, Key: next})
+				}
+				if lxr.chr != ']' {
+					return q, fmt.Errorf("syntax error at %d: missing close bracket, got %q", lxr.chrPos, lxr.chr)
+				}
+				if err := lxr.advance(); err != nil {
+					return q, err
+				}
 			}
-			if lxr.chr != ']' {
-				return query, fmt.Errorf("syntax error at %d: missing close bracket, got %q", lxr.chrPos, lxr.chr)
-			}
-			if err := lxr.advance(); err != nil {
-				return query, err
-			}
-		} else {
-			break
+		default:
+			return q, fmt.Errorf("syntax error at %d: unexpected %q", lxr.chrPos, lxr.chr)
 		}
 	}
-	return query, nil
+	return q, nil
 }
 
 func (lxr *Lexer) advance() error {

@@ -75,20 +75,153 @@ func (fn FieldNode) Remove() {
 	delete(fn.Object, fn.Key)
 }
 
+// ArrayItemNode is one element of a JSON array.
+type ArrayItemNode struct {
+	Array []any
+	Index int
+
+	// shared is set for nodes created by QueryValue wildcard expansion; it
+	// tracks sibling removals so Index stays meaningful after splices and
+	// writes the updated slice back to the parent container.
+	shared *arraySiblings
+}
+
+// arraySiblings is shared by all ArrayItemNodes produced by one wildcard
+// expansion over the same array.
+type arraySiblings struct {
+	elems   []any
+	removed map[int]bool // original indices already removed
+	set     func([]any)  // writes elems back to the parent container
+}
+
+func (s *arraySiblings) currentIndex(orig int) int {
+	idx := orig
+	for r := range s.removed {
+		if r < orig {
+			idx--
+		}
+	}
+	return idx
+}
+
+var _ Node = &ArrayItemNode{}
+
+func (n *ArrayItemNode) Get() (JSONValue, bool) {
+	if n.shared != nil {
+		if n.shared.removed[n.Index] {
+			return nil, false
+		}
+		idx := n.shared.currentIndex(n.Index)
+		if idx < 0 || idx >= len(n.shared.elems) {
+			return nil, false
+		}
+		return n.shared.elems[idx], true
+	}
+	if n.Index < 0 || n.Index >= len(n.Array) {
+		return nil, false
+	}
+	return n.Array[n.Index], true
+}
+
+func (n *ArrayItemNode) Remove() {
+	if n.shared != nil {
+		if n.shared.removed[n.Index] {
+			return
+		}
+		idx := n.shared.currentIndex(n.Index)
+		if idx < 0 || idx >= len(n.shared.elems) {
+			return
+		}
+		n.shared.elems = append(n.shared.elems[:idx], n.shared.elems[idx+1:]...)
+		n.shared.removed[n.Index] = true
+		if n.shared.set != nil {
+			n.shared.set(n.shared.elems)
+		}
+		return
+	}
+	if n.Index < 0 || n.Index >= len(n.Array) {
+		return
+	}
+	n.Array = append(n.Array[:n.Index], n.Array[n.Index+1:]...)
+}
+
+// setCurrent replaces this node's element; used when this node is the parent
+// of an array being spliced by child removals.
+func (n *ArrayItemNode) setCurrent(val any) {
+	if n.shared != nil {
+		if n.shared.removed[n.Index] {
+			return
+		}
+		idx := n.shared.currentIndex(n.Index)
+		if idx >= 0 && idx < len(n.shared.elems) {
+			n.shared.elems[idx] = val
+		}
+		return
+	}
+	if n.Index >= 0 && n.Index < len(n.Array) {
+		n.Array[n.Index] = val
+	}
+}
+
+// setChildArray writes a spliced array back into the slot parent held it in.
+func setChildArray(parent Node, a []any) {
+	switch p := parent.(type) {
+	case FieldNode:
+		p.Object[p.Key] = a
+	case *RootNode:
+		if p.Value != nil {
+			*p.Value = a
+		}
+	case *ArrayItemNode:
+		p.setCurrent(a)
+	}
+}
+
 // QueryValue applies `query` to `node`, invoking `yield` on each
 // of the nodes that the query produces, in a context where the document
 // root is `root`.
 func QueryValue(query Query, node Node, yield func(Node)) {
-	for _, fieldName := range query {
-		objA, ok := node.Get()
-		if !ok {
-			return
+	level := []Node{node}
+	for _, seg := range query {
+		var next []Node
+		for _, n := range level {
+			obj, ok := n.Get()
+			if !ok {
+				continue
+			}
+			switch seg.Kind {
+			case SegmentKindField:
+				objM, ok := obj.(map[string]any)
+				if !ok {
+					continue
+				}
+				_, have := objM[seg.Key]
+				if !have {
+					continue
+				}
+				next = append(next, FieldNode{Object: objM, Key: seg.Key})
+			case SegmentKindWildcard:
+				switch v := obj.(type) {
+				case []any:
+					elems := v
+					sib := &arraySiblings{
+						elems:   elems,
+						removed: make(map[int]bool),
+						set:     func(a []any) { setChildArray(n, a) },
+					}
+					for i := range elems {
+						next = append(next, &ArrayItemNode{Array: elems, Index: i, shared: sib})
+					}
+				case map[string]any:
+					for key := range v {
+						next = append(next, FieldNode{Object: v, Key: key})
+					}
+				}
+			}
 		}
-		objM, ok := objA.(map[string]any)
-		if !ok {
-			return
-		}
-		node = FieldNode{objM, fieldName}
+		level = next
 	}
-	yield(node)
+	for _, n := range level {
+		yield(n)
+	}
 }

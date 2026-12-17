@@ -24,7 +24,7 @@ func TestLexer(t *testing.T) {
 CaseLoop:
 	for _, testCase := range []struct {
 		source  string
-		results []string
+		results []Segment
 		goodEnd func(error) bool
 	}{
 		{"", nil, badEnd},
@@ -32,20 +32,26 @@ CaseLoop:
 			nil,
 			badEnd},
 		{`$.xyz`,
-			[]string{"xyz"},
+			[]Segment{{Key: "xyz", Kind: SegmentKindField}},
 			cleanEOF},
 		{`$["foo.bar/baz"]`,
-			[]string{"foo.bar/baz"},
+			[]Segment{{Key: "foo.bar/baz", Kind: SegmentKindField}},
 			cleanEOF},
 		{`$["foo.bar/baz"].zork`,
-			[]string{"foo.bar/baz", "zork"},
+			[]Segment{{Key: "foo.bar/baz", Kind: SegmentKindField}, {Key: "zork", Kind: SegmentKindField}},
 			cleanEOF},
 		{`$.zot["foo.bar/baz"]`,
-			[]string{"zot", "foo.bar/baz"},
+			[]Segment{{Key: "zot", Kind: SegmentKindField}, {Key: "foo.bar/baz", Kind: SegmentKindField}},
 			cleanEOF},
 		{`$.`, nil, badEnd},
 		{`$[`, nil, badEnd},
 		{`$[]`, nil, badEnd},
+		{`$[*]`,
+			[]Segment{{Kind: SegmentKindWildcard}},
+			cleanEOF},
+		{`$.xyz[*].abc`,
+			[]Segment{{Key: "xyz", Kind: SegmentKindField}, {Kind: SegmentKindWildcard}, {Key: "abc", Kind: SegmentKindField}},
+			cleanEOF},
 	} {
 		query, err := ParseQuery(testCase.source)
 		for idx, good := range testCase.results {
@@ -54,7 +60,7 @@ CaseLoop:
 				continue
 			}
 			if query[idx] != good {
-				t.Errorf("For source %q, segment %d is %q but expected token %q", testCase.source, idx, query[idx], good)
+				t.Errorf("For source %q, segment %d is %+v but expected token %+v", testCase.source, idx, query[idx], good)
 				continue CaseLoop
 			}
 		}
