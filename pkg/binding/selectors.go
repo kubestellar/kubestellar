@@ -53,12 +53,27 @@ func (c *Controller) updateResolutions(ctx context.Context, objIdentifier util.O
 	objMR := obj.(mrObject)
 	objBeingDeleted := isBeingDeleted(obj)
 
+	// Detect node-pinned Pods being deleted. Since WDS has no kubelet to
+	// confirm Pod shutdown, these Pods stay Terminating forever. We must
+	// remove them from resolutions to allow cleanup, even if labels match.
+	isNodePinnedPodBeingDeleted := false
+	if objBeingDeleted {
+		if pod, ok := obj.(*corev1.Pod); ok && pod.Spec.NodeName != "" {
+			isNodePinnedPodBeingDeleted = true
+		}
+	}
+
 	for _, bindingPolicy := range bindingPolicies {
 		if !c.bindingPolicyResolver.ResolutionExists(bindingPolicy.GetName()) {
 			continue // resolution does not exist, skip
 		}
 
 		matchedAny, modFromPolicy := c.testObject(ctx, bindingPolicy.GetName(), objIdentifier, objMR.GetLabels(), bindingPolicy.Spec.Downsync)
+		// Force non-match for node-pinned Pods being deleted, so they are
+		// removed from resolutions and the deletion flow can complete.
+		if isNodePinnedPodBeingDeleted {
+			matchedAny = false
+		}
 		if !matchedAny {
 			// if previously selected, remove
 			if resolutionUpdated := c.bindingPolicyResolver.RemoveObjectIdentifier(bindingPolicy.GetName(),
