@@ -155,6 +155,16 @@ If you have any questions about contributing, don't hesitate to reach out to us 
 
 ## Testing Locally
 
+### Documentation spellcheck (pre-commit)
+
+Markdown spellchecking runs locally via pre-commit, sharing the CI config and wordlist in `.github/spellcheck/`:
+
+1. Install the system prerequisite (pre-commit cannot install it for you): `sudo apt-get install aspell aspell-en` on Debian/Ubuntu, or `brew install aspell` on macOS.
+2. Install and enable the hooks: `pip install pre-commit && pre-commit install`.
+3. Run manually over all files: `pre-commit run pyspelling --all-files`.
+
+Fix genuine typos in place; add legitimate project terms to `.github/spellcheck/.wordlist.txt` (one per line, sorted).
+
 
 Our [Getting Started](docs/content/direct/get-started.md) guide shows a user how to install a simple "kick the tires" instance of KubeStellar using a helm chart and kind.
 
