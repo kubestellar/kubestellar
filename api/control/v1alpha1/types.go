@@ -359,6 +359,12 @@ type NamespaceScopeDownsyncObject struct {
 	Name string `json:"name"`
 	// `resourceVersion` is the version of the resource to downsync.
 	ResourceVersion string `json:"resourceVersion"`
+	// `uid` is the UID of the exact object instance to downsync. Pinning the UID
+	// makes a delete-and-recreate of the object (same name, new UID) distinguishable
+	// from the object this clause was generated for. Empty means unpinned, as in
+	// Bindings created before UID pinning.
+	// +optional
+	UID string `json:"uid,omitempty"`
 }
 
 // ClusterScopeDownsyncClause references a specific cluster-scoped object to downsync,
@@ -377,6 +383,12 @@ type ClusterScopeDownsyncObject struct {
 	Name string `json:"name"`
 	// `resourceVersion` is the version of the resource to downsync.
 	ResourceVersion string `json:"resourceVersion"`
+	// `uid` is the UID of the exact object instance to downsync. Pinning the UID
+	// makes a delete-and-recreate of the object (same name, new UID) distinguishable
+	// from the object this clause was generated for. Empty means unpinned, as in
+	// Bindings created before UID pinning.
+	// +optional
+	UID string `json:"uid,omitempty"`
 }
 
 // Destination wraps the identifiers required to uniquely identify a destination cluster.

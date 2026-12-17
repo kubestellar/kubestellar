@@ -178,6 +178,7 @@ func (resolution *bindingPolicyResolution) toBindingSpec() *v1alpha1.BindingSpec
 					GroupVersionResource: metav1.GroupVersionResource(objIdentifier.GVR()),
 					Name:                 objIdentifier.ObjectName.Name,
 					ResourceVersion:      objData.ResourceVersion,
+					UID:                  objData.UID,
 				},
 				DownsyncModulation: objData.Modulation.ToExternal(),
 			}
@@ -191,6 +192,7 @@ func (resolution *bindingPolicyResolution) toBindingSpec() *v1alpha1.BindingSpec
 				Name:                 objIdentifier.ObjectName.Name,
 				Namespace:            objIdentifier.ObjectName.Namespace,
 				ResourceVersion:      objData.ResourceVersion,
+				UID:                  objData.UID,
 			},
 			DownsyncModulation: objData.Modulation.ToExternal(),
 		}
@@ -230,6 +232,7 @@ func (resolution *bindingPolicyResolution) matchesBindingSpec(bindingSpec *v1alp
 			GroupVersionResource: objIdentifier.GVR(),
 			ObjectName:           objIdentifier.ObjectName,
 		}]; objDataFromWorkload == nil ||
+			objData.UID != objDataFromWorkload.UID ||
 			objData.ResourceVersion != objDataFromWorkload.ResourceVersion ||
 			!objData.Modulation.Equal(objDataFromWorkload.Modulation) {
 			return false
@@ -314,6 +317,7 @@ func bindingObjectRefToDataFromWorkload(bindingSpecWorkload *v1alpha1.DownsyncOb
 				Namespace: metav1.NamespaceNone,
 			},
 		}] = &ObjectData{
+			UID:             clusterScopeDownsyncClause.UID,
 			ResourceVersion: clusterScopeDownsyncClause.ResourceVersion,
 			Modulation:      DownsyncModulationFromExternal(clusterScopeDownsyncClause.DownsyncModulation),
 		}
@@ -327,6 +331,7 @@ func bindingObjectRefToDataFromWorkload(bindingSpecWorkload *v1alpha1.DownsyncOb
 				Namespace: namespacedScopeDownsyncClause.Namespace,
 			},
 		}] = &ObjectData{
+			UID:             namespacedScopeDownsyncClause.UID,
 			ResourceVersion: namespacedScopeDownsyncClause.ResourceVersion,
 			Modulation:      DownsyncModulationFromExternal(namespacedScopeDownsyncClause.DownsyncModulation),
 		}
