@@ -215,6 +215,13 @@ type DownsyncModulation struct {
 // it is not valid for every field to match all objects.
 // Validation might not be fully checked by apiservers;
 // if not prevented by the apiserver then violations will be reported in `.status.errors`.
+// Scope-creating API objects: When using wildcards (e.g., resources: ["*"], namespaces: ["*"]),
+// this test will also match Kubernetes scope-creating objects:
+//   - Namespace objects (core/v1, resource "namespaces")
+//   - CustomResourceDefinition objects (apiextensions.k8s.io/v1, resource "customresourcedefinitions")
+//   - APIService objects (apiregistration.k8s.io/v1, resource "apiservices")
+// If you do not intend to downsync such objects, specify the desired resources explicitly
+// rather than using wildcards.
 type DownsyncObjectTest struct {
 	// `apiGroup` is the API group of the referenced object, empty string for the core API group.
 	// `nil` matches every API group.
