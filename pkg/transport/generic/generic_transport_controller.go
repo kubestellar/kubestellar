@@ -624,6 +624,46 @@ func isObjectBeingDeleted(object metav1.Object) bool {
 	return !object.GetDeletionTimestamp().IsZero()
 }
 
+// waitForDeletionCompletion polls until the named wrapped object is gone
+// from the ITS, so a replacement is not created while the old one still
+// exists there (issue #4064: two owners on the edge flip the object).
+func (c *genericTransportController) waitForDeletionCompletion(ctx context.Context, namespace, objectName string) error {
+	return wait.PollUntilContextTimeout(ctx, 500*time.Millisecond, 30*time.Second, true, func(ctx context.Context) (bool, error) {
+		_, err := c.transportClient.Resource(c.wrappedObjectGVR).Namespace(namespace).Get(ctx, objectName, metav1.GetOptions{})
+		if errors.IsNotFound(err) {
+			return true, nil
+		}
+		return false, err
+	})
+}
+
+// deleteStaleWrappedObjects deletes every wrapped object in current that is
+// not in the desired set and waits for each deletion to complete, dropping
+// the deleted entries from current. It runs before any create/update so a
+// replacement never coexists with its predecessor in the ITS: while both
+// ManifestWorks exist, an edge agent resync can apply them in either order
+// and flip-flop the workload (issue #4064).
+func (c *genericTransportController) deleteStaleWrappedObjects(ctx context.Context, current *unstructured.UnstructuredList, desired sets.Set[string]) error {
+	if current == nil {
+		return nil
+	}
+	kept := make([]unstructured.Unstructured, 0, len(current.Items))
+	for _, wrappedObject := range current.Items {
+		if desired.Has(wrappedObject.GetNamespace() + "/" + wrappedObject.GetName()) {
+			kept = append(kept, wrappedObject)
+			continue
+		}
+		if err := c.deleteWrappedObject(ctx, wrappedObject.GetNamespace(), wrappedObject.GetName()); err != nil {
+			return fmt.Errorf("failed to delete stale wrapped object '%s' in namespace '%s' - %w", wrappedObject.GetName(), wrappedObject.GetNamespace(), err)
+		}
+		if err := c.waitForDeletionCompletion(ctx, wrappedObject.GetNamespace(), wrappedObject.GetName()); err != nil {
+			return fmt.Errorf("failed to wait for deletion of stale wrapped object '%s' in namespace '%s' - %w", wrappedObject.GetName(), wrappedObject.GetNamespace(), err)
+		}
+	}
+	current.Items = kept
+	return nil
+}
+
 func (c *genericTransportController) deleteWrappedObjectsAndFinalizer(ctx context.Context, binding *v1alpha1.Binding) error {
 	currentWrappedObjectList, err := c.transportClient.Resource(c.wrappedObjectGVR).List(ctx, metav1.ListOptions{
 		LabelSelector: fmt.Sprintf("%s=%s,%s=%s", originOwnerReferenceLabel, binding.GetName(), originWdsLabel, c.wdsName),
@@ -1068,6 +1108,18 @@ func (c *genericTransportController) propagateWrappedObjectToClusters(ctx contex
 	}
 	logger := klog.FromContext(ctx)
 	logger.V(5).Info("In propagateWrappedObjectToClusters", "destinations", destinations)
+	// Delete (and wait for) stale wrapped objects before creating any
+	// replacement, so old and new ManifestWorks never coexist in the ITS.
+	desired := sets.New[string]()
+	for _, destination := range destinations {
+		tasks, _ := destToDesiredWrappedObjects(destination)
+		for _, task := range tasks {
+			desired.Insert(destination.ClusterId + "/" + task.ObjU.GetName())
+		}
+	}
+	if err := c.deleteStaleWrappedObjects(ctx, currentWrappedObjectList, desired); err != nil {
+		return fmt.Errorf("failed to delete stale wrapped objects before propagate - %w", err)
+	}
 
 	for _, destination := range destinations {
 		tasks, _ := destToDesiredWrappedObjects(destination)
@@ -1141,6 +1193,12 @@ func (c *genericTransportController) createOrUpdateWrappedObject(ctx context.Con
 			logger.V(2).Info("Created wrapped object in ITS", "namespace", namespace, "objectName", wrappedObject.GetName(), "resourceVersion", wrappedObject2.GetResourceVersion())
 		}
 		return nil
+	}
+	if isObjectBeingDeleted(existingWrappedObject) {
+		if err := c.waitForDeletionCompletion(ctx, namespace, wrappedObject.GetName()); err != nil {
+			return fmt.Errorf("failed to wait for deletion of wrapped object '%s' in namespace '%s' - %w", wrappedObject.GetName(), namespace, err)
+		}
+		return c.createOrUpdateWrappedObject(ctx, namespace, wrappedObject)
 	}
 	// if we reached here object already exists, try update object
 	wrappedObject.SetResourceVersion(existingWrappedObject.GetResourceVersion())

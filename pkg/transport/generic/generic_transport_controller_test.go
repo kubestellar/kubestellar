@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -36,6 +37,7 @@ import (
 	k8snetv1 "k8s.io/api/networking/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -44,6 +46,7 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8sinformers "k8s.io/client-go/informers"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
+	clienttesting "k8s.io/client-go/testing"
 	"k8s.io/component-base/metrics/legacyregistry"
 	"k8s.io/klog/v2"
 	"k8s.io/klog/v2/ktesting"
@@ -436,5 +439,76 @@ func TestGenericController(t *testing.T) {
 		t.Fatalf("Never got right call to WrapObjects")
 	} else {
 		logger.Info("Success", "objects", len(objs), "numExpected", len(transport.expect))
+	}
+}
+
+// TestPropagateDeletesStaleBeforeCreate covers issue #4064: when a WDS
+// recreate changes the wrapped object name, the stale ManifestWork must be
+// deleted (and gone) before its replacement is created, so both never
+// coexist in the ITS for an edge agent to flip-flop between.
+func TestPropagateDeletesStaleBeforeCreate(t *testing.T) {
+	ctx := klog.NewContext(context.Background(), klog.Background())
+	gvr := workapi.GroupVersion.WithResource("manifestworks")
+	makeMW := func(namespace, name string) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": workapi.GroupVersion.String(),
+			"kind":       "ManifestWork",
+			"metadata":   map[string]any{"namespace": namespace, "name": name},
+		}}
+	}
+	stale := makeMW("wec1", "old")
+	kept := makeMW("wec2", "kept")
+	kept.SetAnnotations(map[string]string{originOwnerGenerationAnnotation: "1"})
+	itsClient := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), stale.DeepCopy(), kept.DeepCopy())
+	var order []string
+	record := func(verb string) clienttesting.ReactionFunc {
+		return func(action clienttesting.Action) (bool, runtime.Object, error) {
+			var name string
+			switch a := action.(type) {
+			case clienttesting.DeleteAction:
+				name = a.GetName()
+			case clienttesting.CreateAction:
+				name = a.GetObject().(metav1.Object).GetName()
+			}
+			order = append(order, verb+":"+name)
+			return false, nil, nil // fall through to the object tracker
+		}
+	}
+	itsClient.PrependReactor("delete", "manifestworks", record("delete"))
+	itsClient.PrependReactor("create", "manifestworks", record("create"))
+	ctlr := &genericTransportController{
+		transportClient:  itsClient,
+		wrappedObjectGVR: gvr,
+		transport:        &testTransport{},
+	}
+	replacement := makeMW("wec1", "new")
+	keptDesired := makeMW("wec2", "kept")
+	keptDesired.SetAnnotations(map[string]string{originOwnerGenerationAnnotation: "1"})
+	destToDesired := func(dest ksapi.Destination) ([]transportTask, bool) {
+		switch dest.ClusterId {
+		case "wec1":
+			return []transportTask{{ObjU: replacement}}, true
+		case "wec2":
+			return []transportTask{{ObjU: keptDesired}}, true
+		}
+		return nil, false
+	}
+	current := &unstructured.UnstructuredList{Items: []unstructured.Unstructured{*stale, *kept}}
+	dests := []ksapi.Destination{{ClusterId: "wec1"}, {ClusterId: "wec2"}}
+	if err := ctlr.propagateWrappedObjectToClusters(ctx, destToDesired, nil, current, dests); err != nil {
+		t.Fatalf("propagate failed: %v", err)
+	}
+	wantOrder := []string{"delete:old", "create:new"}
+	if !slices.Equal(order, wantOrder) {
+		t.Errorf("expected ITS operations %v, got %v", wantOrder, order)
+	}
+	if _, err := itsClient.Resource(gvr).Namespace("wec1").Get(ctx, "old", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Errorf("expected stale object to be gone, got err=%v", err)
+	}
+	if _, err := itsClient.Resource(gvr).Namespace("wec1").Get(ctx, "new", metav1.GetOptions{}); err != nil {
+		t.Errorf("expected replacement object to exist, got err=%v", err)
+	}
+	if _, err := itsClient.Resource(gvr).Namespace("wec2").Get(ctx, "kept", metav1.GetOptions{}); err != nil {
+		t.Errorf("expected unchanged object to remain, got err=%v", err)
 	}
 }
