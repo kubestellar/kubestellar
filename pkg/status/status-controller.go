@@ -398,26 +398,49 @@ func (c *Controller) runWorkStatusInformer(ctx context.Context) {
 }
 
 func shouldSkipUpdate(old, new interface{}) bool {
-	oldMObj := old.(metav1.Object)
-	newMObj := new.(metav1.Object)
+	oldMObj, okOld := old.(metav1.Object)
+	newMObj, okNew := new.(metav1.Object)
+	if !okOld || !okNew {
+		return false
+	}
 	// do not enqueue update events for objects that have not changed
 	return newMObj.GetResourceVersion() == oldMObj.GetResourceVersion()
 }
 
-func objNotInThisWDS(obj interface{}, thisWDS string) bool {
-	if objWDS, ok := obj.(metav1.Object).GetLabels()[originWdsLabelKey]; ok {
-		if objWDS != thisWDS {
-			return true
+func unwrapWorkStatus(obj any) any {
+	switch tombstone := obj.(type) {
+	case cache.DeletedFinalStateUnknown:
+		return tombstone.Obj
+	case *cache.DeletedFinalStateUnknown:
+		if tombstone == nil {
+			return nil
 		}
+		return tombstone.Obj
+	default:
+		return obj
 	}
-	return false
+}
+
+func objNotInThisWDS(obj interface{}, thisWDS string) bool {
+	mObj, ok := unwrapWorkStatus(obj).(metav1.Object)
+	if !ok {
+		return false
+	}
+
+	objWDS, ok := mObj.GetLabels()[originWdsLabelKey]
+	return !ok || objWDS != thisWDS
 }
 
 // Informer event handler: enqueues the workstatus objects to be processed
 // At this time it is very simple, more complex processing might be required here
 func (c *Controller) handleWorkStatus(ctx context.Context, eventType string, obj any) {
 	logger := klog.FromContext(ctx)
-	wsRef, err := runtimeObjectToWorkStatusRef(obj.(runtime.Object))
+	runtimeObj, ok := unwrapWorkStatus(obj).(runtime.Object)
+	if !ok {
+		logger.Error(nil, "Invalid WorkStatus informer object", "type", fmt.Sprintf("%T", obj))
+		return
+	}
+	wsRef, err := runtimeObjectToWorkStatusRef(runtimeObj)
 	if err != nil {
 		utilruntime.HandleError(err)
 		return
