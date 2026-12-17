@@ -220,6 +220,7 @@ helm -n $ns install -f /tmp/prometheus-custom-values-set.yaml prometheus prometh
    --set grafana.enabled=false \
    --set alertmanager.enabled=false \
    --set prometheus.prometheusSpec.serviceMonitorSelectorNilUsesHelmValues=false \
+   --set prometheus.prometheusSpec.podMonitorSelectorNilUsesHelmValues=false \
    --version 61.7.0
 
 rm /tmp/prometheus-custom-values-set.yaml

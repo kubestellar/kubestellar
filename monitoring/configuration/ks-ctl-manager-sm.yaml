@@ -1,9 +1,9 @@
 apiVersion: monitoring.coreos.com/v1
-kind: ServiceMonitor
+kind: PodMonitor
 metadata:
   name: %WDS%-ks-controller-manager
 spec:
-  endpoints:
+  podMetricsEndpoints:
   - bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
     interval: 15s
     path: /metrics
@@ -14,6 +14,6 @@ spec:
   namespaceSelector:
     matchNames:
     - %WDS%-system
-  selector:
+  podSelector:
     matchLabels:
       control-plane: controller-manager

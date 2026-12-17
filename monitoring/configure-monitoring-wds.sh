@@ -82,13 +82,7 @@ kubectl -n $wds-system get deploy kubestellar-controller-manager -o yaml | yq '.
 : --------------------------------------------------------------------
 : Configure kubestellar transport controller pod for prometheus scraping
 : --------------------------------------------------------------------
-: 1. Create transport controller service:
-kubectl -n $wds-system apply -f ${SCRIPT_DIR}/configuration/ks-transport-ctl-svc.yaml
-
-: 2. Adding declarations of the metrics and pprof ports, so that transport controller service definition can refer to it by name
-kubectl -n $wds-system get deploy transport-controller -o yaml | yq '(del(.status) |.spec.template.spec.containers.[0].ports[0].name |= "metrics")' | yq '.spec.template.spec.containers.[0].ports[0].protocol |= "TCP"' | yq '.spec.template.spec.containers.[0].ports[0].containerPort |= 8090' | yq '.spec.template.spec.containers.[0].ports[1].name |= "pprof"' | yq '.spec.template.spec.containers.[0].ports[1].protocol |= "TCP"' | yq '.spec.template.spec.containers.[0].ports[1].containerPort |= 8092' | kubectl --context $ctx apply --namespace=$wds-system -f -
-
-: 3. Create the service monitor:
+: 1. Create the pod monitor - metrics 8090 and pprof 8092 pod ports are declared in the transport-controller PostCreateHook template:
 sed s/%WDS%/$wds/g ${SCRIPT_DIR}/configuration/ks-transport-ctl-sm.yaml | kubectl -n $monitoring_ns apply -f -
 
 
