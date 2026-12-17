@@ -438,3 +438,50 @@ func TestGenericController(t *testing.T) {
 		logger.Info("Success", "objects", len(objs), "numExpected", len(transport.expect))
 	}
 }
+
+func TestWrappedObjectUnavailable(t *testing.T) {
+	mk := func(conds ...map[string]interface{}) *unstructured.Unstructured {
+		obj := &unstructured.Unstructured{Object: map[string]interface{}{}}
+		obj.SetNamespace("wec1")
+		obj.SetName("b1-wds1")
+		if conds != nil {
+			condsIf := make([]interface{}, len(conds))
+			for i := range conds {
+				condsIf[i] = conds[i]
+			}
+			if err := unstructured.SetNestedSlice(obj.Object, condsIf, "status", "conditions"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return obj
+	}
+	cases := []struct {
+		name string
+		obj  *unstructured.Unstructured
+		want bool
+	}{
+		{"no conditions", mk(), false},
+		{"available true", mk(map[string]interface{}{"type": "Available", "status": "True"}), false},
+		{"available false", mk(map[string]interface{}{"type": "Available", "status": "False"}), true},
+		{"degraded true", mk(map[string]interface{}{"type": "Degraded", "status": "True"}), true},
+		{"degraded false, available false later", mk(
+			map[string]interface{}{"type": "Degraded", "status": "False"},
+			map[string]interface{}{"type": "Available", "status": "False"}), true},
+		{"progressing true only", mk(map[string]interface{}{"type": "Progressing", "status": "True"}), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := wrappedObjectUnavailable(tc.obj); got != tc.want {
+				t.Errorf("wrappedObjectUnavailable = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	list := &unstructured.UnstructuredList{Items: []unstructured.Unstructured{
+		*mk(map[string]interface{}{"type": "Available", "status": "True"}),
+		*mk(map[string]interface{}{"type": "Degraded", "status": "True"}),
+	}}
+	errs := unavailableWrappedObjectErrors(list)
+	if len(errs) != 1 {
+		t.Errorf("unavailableWrappedObjectErrors = %v, want exactly 1 entry", errs)
+	}
+}

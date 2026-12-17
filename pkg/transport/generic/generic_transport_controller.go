@@ -690,18 +690,28 @@ func (c *genericTransportController) updateWrappedObjectsAndFinalizer(ctx contex
 	if err != nil {
 		return fmt.Errorf("failed to build wrapped object(s) from Binding '%s' - %w", binding.GetName(), err)
 	}
-	if binding.Status.ObservedGeneration != binding.Generation || !slices.Equal(binding.Status.Errors, bindingErrors) {
+	// Reflect wrapped objects that report themselves unavailable/degraded on
+	// the edge (e.g. an Edge-authoritative deletion) in Binding status so the
+	// user can see the rejection. Status-only: excluded from the delete-all
+	// gate below, which uses bindingErrors alone.
+	unavailableErrors := unavailableWrappedObjectErrors(currentWrappedObjectList)
+	statusErrors := bindingErrors
+	if len(unavailableErrors) > 0 {
+		statusErrors = make([]string, 0, len(bindingErrors)+len(unavailableErrors))
+		statusErrors = append(statusErrors, bindingErrors...)
+		statusErrors = append(statusErrors, unavailableErrors...)
+	}
+	if binding.Status.ObservedGeneration != binding.Generation || !slices.Equal(binding.Status.Errors, statusErrors) {
 		bindingCopy := binding.DeepCopy()
 		bindingCopy.Status = v1alpha1.BindingStatus{
 			ObservedGeneration: binding.Generation,
-			Errors:             bindingErrors,
+			Errors:             statusErrors,
 		}
 		binding2, err := c.bindingClient.UpdateStatus(ctx, bindingCopy, metav1.UpdateOptions{FieldManager: ControllerName})
 		if err != nil {
 			return fmt.Errorf("failed to update status of Binding '%s' - %w", binding.Name, err)
-		} else {
-			klog.FromContext(ctx).V(2).Info("Updated Binding.Status", "bindingName", binding.Name, "resourceVersion", binding2.ResourceVersion)
 		}
+		klog.FromContext(ctx).V(2).Info("Updated Binding.Status", "bindingName", binding.Name, "resourceVersion", binding2.ResourceVersion)
 	}
 	c.customTransformCollection.setBindingGroupResources(binding.Name, groupResources)
 	// converge actual state to the desired state
@@ -722,6 +732,49 @@ func (c *genericTransportController) updateWrappedObjectsAndFinalizer(ctx contex
 		}
 	}
 	return nil
+}
+
+// badWrappedCondition reports the first status condition marking a wrapped
+// object unavailable/degraded on the edge: Available=False or Degraded=True.
+func badWrappedCondition(wrapped *unstructured.Unstructured) (condType, condStatus string, bad bool) {
+	conditions, found, err := unstructured.NestedSlice(wrapped.Object, "status", "conditions")
+	if err != nil || !found {
+		return "", "", false
+	}
+	for _, cond := range conditions {
+		condMap, ok := cond.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		condType, _ = condMap["type"].(string)
+		condStatus, _ = condMap["status"].(string)
+		if (condType == "Available" && condStatus == "False") ||
+			(condType == "Degraded" && condStatus == "True") {
+			return condType, condStatus, true
+		}
+	}
+	return "", "", false
+}
+
+// wrappedObjectUnavailable reports whether the edge authoritatively
+// rejected/deleted this wrapped object.
+func wrappedObjectUnavailable(wrapped *unstructured.Unstructured) bool {
+	_, _, bad := badWrappedCondition(wrapped)
+	return bad
+}
+
+// unavailableWrappedObjectErrors returns Binding status error strings for
+// every wrapped object in list rejected/degraded on the edge.
+func unavailableWrappedObjectErrors(list *unstructured.UnstructuredList) []string {
+	var errs []string
+	for i := range list.Items {
+		wrapped := &list.Items[i]
+		if condType, condStatus, bad := badWrappedCondition(wrapped); bad {
+			errs = append(errs, fmt.Sprintf("wrapped object %s/%s: %s condition is %s",
+				wrapped.GetNamespace(), wrapped.GetName(), condType, condStatus))
+		}
+	}
+	return errs
 }
 
 // getWrapeesFromWDS returns a slice of Wrapee holding the objects that have been subject to destination-independent transformations
@@ -1076,6 +1129,13 @@ func (c *genericTransportController) propagateWrappedObjectToClusters(ctx contex
 			currentWrappedObject := popUnstructuredByID(currentWrappedObjectList, wrappedID)
 			if currentWrappedObject == nil {
 				logger.V(5).Info("No current wrapped object has sought ID", "id", wrappedID, "currentWrappedObjectList", currentWrappedObjectList)
+			} else if wrappedObjectUnavailable(currentWrappedObject) {
+				// Edge authoritatively rejected/deleted this wrapped object
+				// (Available=False or Degraded=True). Do not recreate it;
+				// the failure is recorded in Binding.Status.Errors by
+				// updateWrappedObjectsAndFinalizer via unavailableWrappedObjectErrors.
+				logger.V(2).Info("Wrapped object rejected by Edge cluster, skipping propagation to avoid flapping", "id", wrappedID)
+				continue
 			} else {
 				gloss, err := c.transport.UnwrapObjects(currentWrappedObject, kindToResource)
 				if err != nil {
