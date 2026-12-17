@@ -90,4 +90,6 @@ sboms:
     artifacts: binary
     documents:
       - "{{ .Binary }}_{{ .Os }}_{{ .Arch }}.sbom"
+provenance:
+  enabled: true
 
