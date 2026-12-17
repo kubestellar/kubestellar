@@ -44,6 +44,8 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8sinformers "k8s.io/client-go/informers"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/tools/cache"
+	"k8s.io/client-go/util/workqueue"
 	"k8s.io/component-base/metrics/legacyregistry"
 	"k8s.io/klog/v2"
 	"k8s.io/klog/v2/ktesting"
@@ -52,6 +54,7 @@ import (
 	ksapi "github.com/kubestellar/kubestellar/api/control/v1alpha1"
 	ksclientfake "github.com/kubestellar/kubestellar/pkg/generated/clientset/versioned/fake"
 	ksinformers "github.com/kubestellar/kubestellar/pkg/generated/informers/externalversions"
+	controlv1alpha1listers "github.com/kubestellar/kubestellar/pkg/generated/listers/control/v1alpha1"
 	ksmetrics "github.com/kubestellar/kubestellar/pkg/metrics"
 	"github.com/kubestellar/kubestellar/pkg/transport"
 	"github.com/kubestellar/kubestellar/pkg/util"
@@ -412,7 +415,7 @@ func TestGenericController(t *testing.T) {
 		wdsKsClientFake,
 		wdsDynamicClient,
 		itsK8sClientFake.CoreV1().Namespaces(), parmCfgMapPreInformer,
-		itsDynamicClient, 500*1024, 500*1024, "test-wds", wrapperGVR)
+		itsDynamicClient, 500*1024, 500*1024, "test-wds", wrapperGVR, 30*time.Second)
 	ctlr.RegisterMetrics(legacyregistry.Register)
 	inventoryInformerFactory.Start(ctx.Done())
 	wdsKsInformerFactory.Start(ctx.Done())
@@ -436,5 +439,70 @@ func TestGenericController(t *testing.T) {
 		t.Fatalf("Never got right call to WrapObjects")
 	} else {
 		logger.Info("Success", "objects", len(objs), "numExpected", len(transport.expect))
+	}
+}
+
+func TestMarkAndConsumeForceSync(t *testing.T) {
+	c := &genericTransportController{forceKeys: map[string]struct{}{}}
+	if c.consumeForceSync("ns/name") {
+		t.Fatal("consumeForceSync on empty set = true, want false")
+	}
+	c.markForceSync("ns/name")
+	if !c.consumeForceSync("ns/name") {
+		t.Fatal("consumeForceSync after markForceSync = false, want true")
+	}
+	if c.consumeForceSync("ns/name") {
+		t.Fatal("consumeForceSync second call = true, want false (single-shot)")
+	}
+}
+
+func TestPeriodicResyncMarksAndEnqueuesAllBindings(t *testing.T) {
+	indexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
+	// Binding is cluster-scoped; queue keys are plain names (see handleBinding/process).
+	for _, name := range []string{"b1", "b2"} {
+		if err := indexer.Add(&ksapi.Binding{ObjectMeta: metav1.ObjectMeta{Name: name}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := workqueue.NewTypedRateLimitingQueueWithConfig(workqueue.DefaultTypedControllerRateLimiter[any](), workqueue.TypedRateLimitingQueueConfig[any]{Name: "test-resync"})
+	defer q.ShutDown()
+	c := &genericTransportController{
+		logger:        logr.Discard(),
+		bindingLister: controlv1alpha1listers.NewBindingLister(indexer),
+		workqueue:     q,
+		resyncPeriod:  20 * time.Millisecond,
+		forceKeys:     map[string]struct{}{},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.periodicResync(ctx)
+	}()
+	seen := map[string]bool{}
+	deadline := time.Now().Add(2 * time.Second)
+	for len(seen) < 2 && time.Now().Before(deadline) {
+		if q.Len() == 0 {
+			time.Sleep(10 * time.Millisecond)
+			continue
+		}
+		item, shutdown := q.Get()
+		if shutdown {
+			t.Fatal("queue shut down")
+		}
+		if name, ok := item.(string); ok {
+			seen[name] = true
+		}
+		q.Done(item)
+	}
+	cancel()
+	<-done
+	for _, want := range []string{"b1", "b2"} {
+		if !seen[want] {
+			t.Fatalf("periodicResync never enqueued %q (seen: %v)", want, seen)
+		}
+		if !c.consumeForceSync(want) {
+			t.Fatalf("periodicResync did not mark %q for forced sync", want)
+		}
 	}
 }
