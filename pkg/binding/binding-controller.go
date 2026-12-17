@@ -48,6 +48,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/workqueue"
+	"k8s.io/component-base/metrics"
 	"k8s.io/klog/v2"
 
 	"github.com/kubestellar/kubestellar/api/control/v1alpha1"
@@ -154,6 +155,12 @@ type Controller struct {
 	initializedTs    time.Time
 	wdsName          string
 	allowedGroupsSet sets.Set[string]
+	// Metrics
+	bindingPolicyReconcilesTotal     *metrics.CounterVec
+	bindingsTotal                    *metrics.CounterVec
+	bindingPolicyObjectsMatchedTotal *metrics.Counter
+	reconciliationDuration           *metrics.Histogram
+	bindingResolutionLatency         *metrics.Histogram
 }
 
 // bindingPolicyRef is a workqueue item that references a BindingPolicy
@@ -324,6 +331,33 @@ func makeController(logger logr.Logger,
 		bindingPolicyResolver:       NewBindingPolicyResolver(),
 		workqueue:                   workqueue.NewTypedRateLimitingQueueWithConfig(ratelimiter, workqueue.TypedRateLimitingQueueConfig[any]{Name: ControllerName + "-" + wdsName}),
 		allowedGroupsSet:            allowedGroupsSet,
+		bindingPolicyReconcilesTotal: metrics.NewCounterVec(
+			&metrics.CounterOpts{
+				Namespace: "kubestellar", Subsystem: "binding_controller", Name: "bindingpolicy_reconciles_total",
+				Help: "Total number of BindingPolicy reconciliations",
+			}, []string{"result"}),
+		bindingsTotal: metrics.NewCounterVec(
+			&metrics.CounterOpts{
+				Namespace: "kubestellar", Subsystem: "binding_controller", Name: "bindings_total",
+				Help: "Total number of Binding operations",
+			}, []string{"operation"}),
+		bindingPolicyObjectsMatchedTotal: metrics.NewCounter(
+			&metrics.CounterOpts{
+				Namespace: "kubestellar", Subsystem: "binding_controller", Name: "bindingpolicy_objects_matched_total",
+				Help: "Total number of objects matched by BindingPolicy",
+			}),
+		reconciliationDuration: metrics.NewHistogram(
+			&metrics.HistogramOpts{
+				Namespace: "kubestellar", Subsystem: "binding_controller", Name: "reconciliation_duration_seconds",
+				Help:    "Duration of BindingPolicy reconciliations in seconds",
+				Buckets: []float64{0.001, 0.01, 0.1, 1, 5, 10},
+			}),
+		bindingResolutionLatency: metrics.NewHistogram(
+			&metrics.HistogramOpts{
+				Namespace: "kubestellar", Subsystem: "binding_controller", Name: "binding_resolution_latency_seconds",
+				Help:    "Latency of binding resolution in seconds",
+				Buckets: []float64{0.001, 0.01, 0.1, 1, 5, 10},
+			}),
 	}
 
 	return controller, nil
@@ -392,6 +426,11 @@ func (c *Controller) GetBindingPolicyResolutionBroker() ResolutionBroker {
 
 func (c *Controller) GetBindingPolicyResolver() BindingPolicyResolver {
 	return c.bindingPolicyResolver
+}
+
+// RegisterMetrics registers the controller's Prometheus metrics.
+func (c *Controller) RegisterMetrics(reg ksmetrics.RegisterFn) {
+	ksmetrics.MustRegisterAbles(reg, c.bindingPolicyReconcilesTotal, c.bindingsTotal, c.bindingPolicyObjectsMatchedTotal, c.reconciliationDuration, c.bindingResolutionLatency)
 }
 
 // Invoked by Start() to run the controller
@@ -733,13 +772,26 @@ func (c *Controller) reconcile(ctx context.Context, item any) error {
 
 	switch objIdentifier := item.(type) {
 	case bindingRef:
-		return c.syncBinding(ctx, string(objIdentifier)) // this function logs through all its exits
-	case bindingPolicyRef:
-		if err := c.syncBindingPolicy(ctx, string(objIdentifier)); err != nil {
-			return fmt.Errorf("failed to handle bindingpolicy: %w", err) // error logging after this call
-			// will add name.
+		start := time.Now()
+		result := "success"
+		err := c.syncBinding(ctx, string(objIdentifier))
+		if err != nil {
+			result = "failure"
 		}
-
+		c.bindingPolicyReconcilesTotal.WithLabelValues(result).Inc()
+		c.reconciliationDuration.Observe(time.Since(start).Seconds())
+		return err
+	case bindingPolicyRef:
+		start := time.Now()
+		result := "success"
+		if err := c.syncBindingPolicy(ctx, string(objIdentifier)); err != nil {
+			result = "failure"
+			c.bindingPolicyReconcilesTotal.WithLabelValues(result).Inc()
+			c.reconciliationDuration.Observe(time.Since(start).Seconds())
+			return fmt.Errorf("failed to handle bindingpolicy: %w", err)
+		}
+		c.bindingPolicyReconcilesTotal.WithLabelValues(result).Inc()
+		c.reconciliationDuration.Observe(time.Since(start).Seconds())
 		logger.V(5).Info("Handled bindingpolicy", "objectIdentifier", objIdentifier)
 		return nil
 	case util.ObjectIdentifier:
