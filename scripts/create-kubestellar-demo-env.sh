@@ -76,9 +76,9 @@ echo -e "KubeStellar Version: ${kubestellar_version}"
 echo -e "Checking that pre-req softwares are installed..."
 set -x
 if [ "$k8s_platform" == "kind" ]; then
-    curl -s https://raw.githubusercontent.com/kubestellar/kubestellar/v${kubestellar_version}/scripts/check_pre_req.sh | bash -s -- --assert -V kflex ocm helm kubectl docker kind
+    curl -s https://raw.githubusercontent.com/kubestellar/kubestellar/v${kubestellar_version}/scripts/check_pre_req.sh | bash -s -- --assert -V kflex ocm helm kubectl docker kind go lsof
 else
-    curl -s https://raw.githubusercontent.com/kubestellar/kubestellar/v${kubestellar_version}/scripts/check_pre_req.sh | bash -s -- --assert -V kflex ocm helm kubectl docker k3d
+    curl -s https://raw.githubusercontent.com/kubestellar/kubestellar/v${kubestellar_version}/scripts/check_pre_req.sh | bash -s -- --assert -V kflex ocm helm kubectl docker k3d go lsof
 fi
 set +x
 
@@ -183,7 +183,7 @@ kubectl config use-context $k8s_platform-kubeflex
 
 echo -e "\nPulling container images local..."
 images=("ghcr.io/loft-sh/vcluster:0.16.4"
-        "rancher/k3s:v1.27.2-k3s1"
+        "rancher/k3s:v1.32.13-k3s1"
         "quay.io/open-cluster-management/registration-operator:v1.0.0"
         "quay.io/kubestellar/postgresql:16.0.0-debian-11-r13")
 
