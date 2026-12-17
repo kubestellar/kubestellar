@@ -327,7 +327,8 @@ func (c *combinedStatusResolver) deleteResolutionsForBindingWriteLocked(bindingN
 //
 // The returned set contains the identifiers of combinedstatus objects
 // that should be queued for syncing.
-// TODO: handle errors
+// Errors fetching content or evaluating a workstatus are logged and
+// that binding is skipped; other bindings are still processed.
 func (c *combinedStatusResolver) NoteWorkStatus(ctx context.Context, workStatus *workStatus) sets.Set[util.ObjectIdentifier] {
 	c.RLock()
 	defer c.RUnlock()
@@ -343,10 +344,21 @@ func (c *combinedStatusResolver) NoteWorkStatus(ctx context.Context, workStatus 
 			continue
 		}
 
-		content := getCombinedContentMap(c.wdsListers, workStatus, resolution)
+		content, err := getCombinedContentMap(c.wdsListers, workStatus, resolution)
+		if err != nil {
+			logger.Error(err, "Failed to get combined content map",
+				"bindingName", bindingName, "workStatusRef", workStatus.workStatusRef,
+				"sourceObjectID", workStatus.SourceObjectIdentifier)
+			continue
+		}
 
-		// this call logs errors, but does not return them for now
-		if resolution.evaluateWorkStatus(ctx, c.celEvaluator, workStatus.SourceObjectIdentifier, bindingName, workStatus.WECName, content) {
+		updated, evalErr := resolution.evaluateWorkStatus(ctx, c.celEvaluator, workStatus.SourceObjectIdentifier, bindingName, workStatus.WECName, content)
+		if evalErr != nil {
+			logger.Error(evalErr, "Error evaluating workstatus",
+				"bindingName", bindingName, "workStatusRef", workStatus.workStatusRef,
+				"wecName", workStatus.WECName, "sourceObjectID", workStatus.SourceObjectIdentifier)
+		}
+		if updated {
 			combinedStatusIdentifiersToQueue.Insert(util.IdentifierForCombinedStatus(resolution.getName(),
 				workStatus.SourceObjectIdentifier.ObjectName.Namespace))
 		} else {
@@ -534,10 +546,20 @@ func (c *combinedStatusResolver) evaluateWorkStatusesPerBindingReadLocked(ctx co
 			}
 
 			csResolution := c.bindingNameToResolutions[bindingName][workStat.SourceObjectIdentifier]
-			content := getCombinedContentMap(c.wdsListers, workStat, csResolution)
+			content, err := getCombinedContentMap(c.wdsListers, workStat, csResolution)
+			if err != nil {
+				logger.Error(err, "Failed to get combined content map",
+					"bindingName", bindingName, "workloadObjectID", workloadObjIdentifier, "destination", destination)
+				continue
+			}
 
 			// evaluate workstatus
-			if csResolution.evaluateWorkStatus(ctx, c.celEvaluator, workloadObjIdentifier, bindingName, workStat.WECName, content) {
+			updated, evalErr := csResolution.evaluateWorkStatus(ctx, c.celEvaluator, workloadObjIdentifier, bindingName, workStat.WECName, content)
+			if evalErr != nil {
+				logger.Error(evalErr, "Error evaluating workstatus",
+					"bindingName", bindingName, "workloadObjectID", workloadObjIdentifier, "destination", destination)
+			}
+			if updated {
 				combinedStatusesToQueue.Insert(util.IdentifierForCombinedStatus(csResolution.getName(),
 					workloadObjIdentifier.ObjectName.Namespace))
 			}
