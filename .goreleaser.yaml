@@ -80,6 +80,11 @@ release:
   draft: false
   prerelease: auto
   mode: keep-existing
+  signing:
+    - id: gpg
+      cmd: "gpg --batch --yes --local-user \"$GPG_FINGERPRINT\" --output \"${signature}\" --sign \"${artifact}\""
+      artifacts: all
+      args: ["--detach-sign"]
 
 sboms:
   - id: source

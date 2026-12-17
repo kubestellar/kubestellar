@@ -1,0 +1,43 @@
+# KubeStellar
+
+> KubeStellar is a Cloud Native Computing Foundation (CNCF) Sandbox project that simplifies deployment and configuration of applications across multiple Kubernetes clusters.
+
+For the complete documentation index, see [llms.txt](/llms.txt).
+
+## Key documentation pages
+
+- [Getting Started](https://docs.kubestellar.io/latest/Getting-Started/quickstart/)
+- [User Guide](https://docs.kubestellar.io/latest/)
+- [Core Helm Chart](https://docs.kubestellar.io/latest/direct/core-chart/)
+- [API Documentation](https://docs.kubestellar.io/latest/api/)
+- [Roadmap](https://github.com/kubestellar/docs/blob/main/docs/content/kubestellar/roadmap.md)
+- [Contributing Guide](https://github.com/kubestellar/kubestellar/blob/main/CONTRIBUTING.md)
+- [Security Policy](https://github.com/kubestellar/kubestellar/blob/main/SECURITY.md)
+- [Governance](https://github.com/kubestellar/kubestellar/blob/main/GOVERNANCE.md)
+- [Adopters](https://github.com/kubestellar/kubestellar/blob/main/ADOPTERS.md)
+- [DCO / PR Signoff](https://github.com/kubestellar/kubestellar/blob/main/DCO)
+
+## Community
+
+- [Slack - #kubestellar-dev](https://cloud-native.slack.com/archives/C097094RZ3M)
+- [Community Meetings](https://github.com/kubestellar/kubestellar/issues?q=is%3Aissue+label%3Acommunity-meeting)
+- [GitHub Discussions](https://github.com/kubestellar/kubestellar/discussions)
+- [YouTube Channel](https://www.youtube.com/@kubestellar)
+- [Mailing Lists](https://groups.google.com/g/kubestellar-dev)
+
+## Repository structure
+
+- `cmd/` — Controller-manager and kflex-get-kubeconfig entry points
+- `pkg/` — Core library packages
+- `core-chart/` — Helm chart for KubeStellar
+- `docs/` — Website documentation source
+- `api/` — API definitions
+- `scripts/` — Utility scripts
+- `monitoring/` — Monitoring configuration
+- `config/` — Kustomize configuration
+
+## Security
+
+- Vulnerability reports: kubestellar-security-announce@googlegroups.com
+- Security policy: https://github.com/kubestellar/kubestellar/blob/main/SECURITY.md
+- Threat model: https://github.com/kubestellar/kubestellar/blob/main/THREAT-MODEL.md
