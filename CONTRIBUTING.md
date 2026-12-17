@@ -30,6 +30,8 @@ Prioritization for pull requests is given to those that address and resolve exis
 
 If you believe that there is a need for a fix and no existing issue covers it, feel free to create a new one.
 
+Enhancement requests are triaged on a best-effort basis: maintainers aim to acknowledge or respond to each one within 14 days of it being opened. If a request goes unanswered past that window, a polite ping is welcome — it helps us keep the queue honest.
+
 As a new contributor, we encourage you to start with issues labeled as **[good first issue.](https://github.com/kubestellar/kubestellar/issues?q=is%3Aissue%20state%3Aopen%20label%3A%22good%20first%20issue%22)**
 
 We also have a subset of issues we've labeled **[help wanted!](https://github.com/kubestellar/kubestellar/labels/help%20wanted)**
@@ -154,7 +156,6 @@ If you have any questions about contributing, don't hesitate to reach out to us 
 
 
 ## Testing Locally
-
 
 Our [Getting Started](docs/content/direct/get-started.md) guide shows a user how to install a simple "kick the tires" instance of KubeStellar using a helm chart and kind.
 
