@@ -180,6 +180,8 @@ func (ctc *customTransformCollectionImpl) parseRemovesAndUpdateStatus(ctx contex
 			ctCopy.Status.Errors = append(ctCopy.Status.Errors, fmt.Sprintf("Error in spec.remove[%d]: %s", idx, err.Error()))
 		} else if len(query) == 0 {
 			ctCopy.Status.Errors = append(ctCopy.Status.Errors, fmt.Sprintf("Invalid spec.remove[%d]: it identifies the whole object", idx))
+		} else if field, protected := protectedRemoveField(query); protected {
+			ctCopy.Status.Errors = append(ctCopy.Status.Errors, fmt.Sprintf("Invalid spec.remove[%d]: removing %s would leave the object unusable", idx, field))
 		} else {
 			removes = append(removes, query)
 		}
@@ -191,6 +193,23 @@ func (ctc *customTransformCollectionImpl) parseRemovesAndUpdateStatus(ctx contex
 		logger.V(2).Info("Wrote status of CustomTransform", "name", ct.Name, "resourceVersion", ctEcho.ResourceVersion, "observedGeneration", ctCopy.Status.ObservedGeneration)
 	}
 	return
+}
+
+// protectedRemoveField reports whether the query would remove a field that
+// identifies the object (apiVersion, kind, metadata, metadata.name or
+// metadata.namespace), and if so returns that field's dotted name.
+func protectedRemoveField(query jsonpath.Query) (string, bool) {
+	switch len(query) {
+	case 1:
+		if query[0] == "apiVersion" || query[0] == "kind" || query[0] == "metadata" {
+			return query[0], true
+		}
+	case 2:
+		if query[0] == "metadata" && (query[1] == "name" || query[1] == "namespace") {
+			return "metadata." + query[1], true
+		}
+	}
+	return "", false
 }
 
 // invalidateCacheEntryLocked removes the cached entry for the given GroupResource.
