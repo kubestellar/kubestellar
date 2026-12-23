@@ -152,8 +152,8 @@ func GetWorkStatusSourceRef(workStatus runtime.Object) (*SourceRef, error) {
 }
 
 func KeyFromSourceRefAndWecName(sourceRef *SourceRef, wecName string) string {
-	return fmt.Sprintf("%s/%s/%s/%s/%s/%s", sourceRef.Group, sourceRef.Version, sourceRef.Resource,
-		sourceRef.Kind, sourceRef.Name, wecName)
+	return fmt.Sprintf("%s/%s/%s/%s/%s/%s/%s", sourceRef.Group, sourceRef.Version, sourceRef.Resource,
+		sourceRef.Kind, sourceRef.Namespace, sourceRef.Name, wecName)
 }
 
 func SourceRefFromObjectIdentifier(objIdentifier ObjectIdentifier) *SourceRef {
