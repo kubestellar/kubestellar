@@ -27,6 +27,7 @@ func SliceDelete[Elt any](slice *[]Elt, index int) {
 	if index != lastIndex {
 		(*slice)[index] = (*slice)[lastIndex]
 	}
+	clear((*slice)[lastIndex:])
 	*slice = (*slice)[:lastIndex]
 }
 
