@@ -13,6 +13,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+{
+# The rest of this script is one group in braces. bash reads a group up to its
+# closing brace before it runs any of it. Fetched and run in one step, as in
+# `bash <(curl ...)` or `curl ... | bash -s`, a download that stops early is
+# then a syntax error and nothing runs. Read line by line, bash would run the
+# part that arrived and could exit 0 with the cluster only partly set up.
+
 # Create a kind cluster for KubeStellar deployment
 
 set -o errexit
@@ -180,3 +187,4 @@ if [[ "$setcontext" == "true" ]] ; then
   echo "Setting context to \"kind-${name}\"..."
   kubectl config use-context "kind-${name}"
 fi
+}

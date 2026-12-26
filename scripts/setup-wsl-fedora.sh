@@ -13,6 +13,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+{
+# The rest of this script is one group in braces. bash reads a group up to its
+# closing brace before it runs any of it. Fetched and run in one step, as in
+# `bash <(curl ...)`, a download that stops early is then a syntax error and
+# nothing runs. Read line by line, bash would run the part that arrived and
+# could exit 0 with the setup only partly done.
+
 
 set -euo pipefail
 
@@ -254,3 +261,4 @@ fi
 # -------------------------------
 success "🎉 Setup complete!"
 echo_color $RED_COLOR "👉 Reload your shell to activate some of the features."
+}

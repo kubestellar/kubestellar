@@ -13,6 +13,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+{
+# The rest of this script is one group in braces. bash reads a group up to its
+# closing brace before it runs any of it. Fetched and run in one step, as in
+# `bash <(curl ...)`, a download that stops early is then a syntax error and
+# nothing runs. Read line by line, bash would run the part that arrived, which
+# can delete the existing clusters and then stop with exit 0.
+
 set -e
 
 # Script info
@@ -299,3 +306,4 @@ wec2_context=\$wec2_name
 label_query_both=location-group=edge
 label_query_one=name=cluster1
 EOF
+}
