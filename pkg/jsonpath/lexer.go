@@ -61,9 +61,12 @@ type Lexer struct {
 }
 
 func NewLexer(source string, startPos int) (*Lexer, error) {
+	if startPos < 0 || startPos > len(source) {
+		return nil, fmt.Errorf("invalid start position %d", startPos)
+	}
 	lxr := &Lexer{
 		source:  source,
-		reader:  strings.NewReader(source),
+		reader:  strings.NewReader(source[startPos:]),
 		chrPos:  startPos,
 		nextPos: startPos,
 		eof:     startPos >= len(source),

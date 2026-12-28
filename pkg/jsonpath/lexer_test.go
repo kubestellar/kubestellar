@@ -66,6 +66,26 @@ CaseLoop:
 	}
 }
 
+func TestLexerStartPosition(t *testing.T) {
+	const source = "π:$.name,"
+	for _, pos := range []int{-1, len(source) + 1} {
+		if _, err := NewLexer(source, pos); err == nil {
+			t.Errorf("NewLexer accepted offset %d", pos)
+		}
+	}
+	lexer, err := NewLexer(source, len("π:"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	query, err := lexer.ScanQuery()
+	if err != nil || len(query) != 1 || query[0] != "name" {
+		t.Fatalf("ScanQuery() = %v, %v", query, err)
+	}
+	if pos, eof := lexer.GetPosition(); pos != len(source)-1 || eof {
+		t.Fatalf("GetPosition() = %d, %t", pos, eof)
+	}
+}
+
 func cleanEOF(err error) bool {
 	return err == nil
 }
