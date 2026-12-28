@@ -145,7 +145,9 @@ intended tag and perform a security review as described in
 
 #### Review and Approval Process
 
-Reviewers will review your PR within a business day. A PR requires both an `/lgtm` and then an `/approve` in order to get merged. These are commands to Prow, each appearing alone on a line in a comment of the PR. You may `/approve` your own PR but you may not `/lgtm` it. Once both forms of assent have been given and the other gating checks have passed, the PR will go into the Prow merge queue and eventually be merged. Once that happens, you will be notified:
+Review and merge times depend on reviewer availability and are not guaranteed; some PRs may wait several weeks. A delay is not by itself a rejection. If your PR has had no response for 14 days, please leave a comment on it or ask in the KubeStellar-dev [Slack channel](https://cloud-native.slack.com/archives/C097094RZ3M/).
+
+A PR requires both an `/lgtm` and then an `/approve` in order to get merged. These are commands to Prow, each appearing alone on a line in a comment of the PR. You may `/approve` your own PR but you may not `/lgtm` it. Once both forms of assent have been given and the other gating checks have passed, the PR will go into the Prow merge queue and eventually be merged. Once that happens, you will be notified:
 
 _Congratulations! Your pull request has been successfully merged!_ 👏
 
